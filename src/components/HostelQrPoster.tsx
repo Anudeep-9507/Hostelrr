@@ -1,6 +1,9 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
+const TRANSPARENT_PIXEL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
 interface HostelQrPosterProps {
   hostelName: string;
   joinUrl: string;
@@ -54,28 +57,28 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
         <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: '4px', background: '#1D4ED8' }} />
 
         {/* ── Header: logo + wordmark + subtitle + divider ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px' }}>
           {/* Logo row */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '22px' }}>
             {logoBase64 ? (
               <img
                 src={logoBase64}
                 alt="Hostelrr Logo"
-                style={{ width: '68px', height: '68px', borderRadius: '14px', objectFit: 'cover', flexShrink: 0 }}
+                style={{ width: '96px', height: '96px', borderRadius: '20px', objectFit: 'cover', flexShrink: 0 }}
               />
             ) : (
               <div style={{
-                width: '68px', height: '68px', background: '#1D4ED8',
-                borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: '96px', height: '96px', background: '#1D4ED8',
+                borderRadius: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-                <span style={{ color: '#fff', fontSize: '32px', fontWeight: '800' }}>H</span>
+                <span style={{ color: '#fff', fontSize: '46px', fontWeight: '800' }}>H</span>
               </div>
             )}
             <span style={{
-              fontSize: '56px',
+              fontSize: '82px',
               fontWeight: '800',
               color: '#1D4ED8',
-              letterSpacing: '-1.5px',
+              letterSpacing: '-2px',
               lineHeight: 1,
             }}>
               Hostelrr
@@ -83,27 +86,27 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
           </div>
 
           {/* Subtitle */}
-          <div style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', letterSpacing: '0.3px' }}>
+          <div style={{ fontSize: '26px', color: '#64748B', fontWeight: '600', letterSpacing: '0.4px' }}>
             Smart Hostel Management
           </div>
 
           {/* Short divider */}
-          <div style={{ width: '56px', height: '3px', background: '#1D4ED8', borderRadius: '99px' }} />
+          <div style={{ width: '80px', height: '4px', background: '#1D4ED8', borderRadius: '99px' }} />
         </div>
 
         {/* ── CTA heading ── */}
         <div style={{ textAlign: 'center' }}>
-          {/* "Join" bold blue + " to Scan Hostel" dark navy — same line */}
-          <div style={{ fontSize: '68px', fontWeight: '800', lineHeight: 1.1, letterSpacing: '-2px' }}>
+          {/* Minimized "Scan to Join Hostel" */}
+          <div style={{ fontSize: '34px', fontWeight: '700', lineHeight: 1.2, letterSpacing: '-0.5px' }}>
             <span style={{ color: '#1D4ED8' }}>Scan</span>
             <span style={{ color: '#0F172A' }}> to Join Hostel</span>
           </div>
           {/* Hostel name */}
           <div style={{
-            fontSize: '42px',
+            fontSize: '40px',
             fontWeight: '700',
             color: '#1D4ED8',
-            marginTop: '14px',
+            marginTop: '10px',
             lineHeight: 1.2,
           }}>
             {hostelName}
@@ -114,7 +117,7 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
         <div style={{
           background: '#FFFFFF',
           borderRadius: '28px',
-          padding: '52px 60px',
+          padding: '44px 60px',
           border: '1.5px solid #E2E8F0',
           boxShadow: '0 4px 6px -1px rgba(0,0,0,0.06), 0 10px 36px -6px rgba(0,0,0,0.10)',
           display: 'flex',
@@ -123,14 +126,64 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
           gap: '24px',
           width: '780px',
         }}>
-          <QRCodeSVG
-            value={joinUrl}
-            size={520}
-            level="H"
-            includeMargin={true}
-            fgColor="#0F172A"
-            bgColor="#FFFFFF"
-          />
+          <div style={{ position: 'relative', width: '520px', height: '520px' }}>
+            <QRCodeSVG
+              value={joinUrl}
+              size={520}
+              level="H"
+              includeMargin={true}
+              fgColor="#0F172A"
+              bgColor="#FFFFFF"
+              imageSettings={{
+                src: TRANSPARENT_PIXEL,
+                height: 96,
+                width: 96,
+                excavate: true,
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                width: '96px',
+                height: '96px',
+                borderRadius: '9999px',
+                backgroundColor: '#FFFFFF',
+                border: '3px solid #DBEAFE',
+                boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '12px',
+                boxSizing: 'border-box',
+                pointerEvents: 'none',
+              }}
+            >
+              {logoBase64 ? (
+                <img
+                  src={logoBase64}
+                  alt="Hostelrr"
+                  style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: '9999px',
+                    backgroundColor: '#1D4ED8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <span style={{ color: '#FFFFFF', fontSize: '36px', fontWeight: 800, lineHeight: 1 }}>H</span>
+                </div>
+              )}
+            </div>
+          </div>
           <div style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', textAlign: 'center' }}>
             Point any camera or browser at the QR to join
           </div>
@@ -150,7 +203,7 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
 
           {/* Contact email for demo */}
           <div style={{ fontSize: '20px', color: '#64748B', fontWeight: '500' }}>
-            For free demo, contact hostelrr.support@gmail.com or 7330744800
+            For free demo, contact 7330744800 or hostelrr.support@gmail.com
           </div>
 
           {/* URL row with globe */}
@@ -161,7 +214,7 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
               <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
             <span style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', letterSpacing: '0.2px' }}>
-              hostelrr-app.vercel.app
+              hostelrr.in
             </span>
           </div>
         </div>

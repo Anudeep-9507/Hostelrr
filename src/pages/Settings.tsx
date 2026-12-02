@@ -24,20 +24,27 @@ import {
   Edit,
   X,
   Phone,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../supabaseClient';
+import { unregisterAndroidPushDevice } from '../lib/nativePush';
+import { downloadFile } from '../lib/downloadFile';
 import { cn, getNamesFromIds } from '../lib/utils';
 import { DEFAULT_RENT_REMINDER_TEMPLATE, getEditableReminderTemplate, getReminderSignature } from '../lib/reminderTemplate';
 import TemplateEditor from '../components/TemplateEditor';
+import NativePushSettings from '../components/NativePushSettings';
+import { validateUpiAccounts, type UpiAccount } from '../lib/upiPaymentLinkRules';
 
-type SettingsTab = 'hostel' | 'layout' | 'reminders' | 'security' | 'support';
+type SettingsTab = 'hostel' | 'layout' | 'reminders' | 'notifications' | 'security' | 'support';
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: typeof Home }> = [
   { id: 'hostel', label: 'Hostel profile', icon: Home },
   { id: 'layout', label: 'Property layout', icon: LayoutGrid },
   { id: 'reminders', label: 'Reminders', icon: Bell },
+  { id: 'notifications', label: 'Push notifications', icon: Smartphone },
   { id: 'security', label: 'Security', icon: Lock },
   { id: 'support', label: 'Data & support', icon: HelpCircle },
 ];
@@ -92,6 +99,8 @@ export default function Settings() {
   const [reminderTemplate, setReminderTemplate] = useState(DEFAULT_RENT_REMINDER_TEMPLATE);
   const [isEditingTemplate, setIsEditingTemplate] = useState(false);
   const [templateBeforeEdit, setTemplateBeforeEdit] = useState('');
+  const [upiPaymentLinksEnabled, setUpiPaymentLinksEnabled] = useState(false);
+  const [upiAccounts, setUpiAccounts] = useState<UpiAccount[]>([]);
 
   const onboardingRaw = localStorage.getItem('hostelrr_onboarding_data');
   const onboardingData = onboardingRaw ? JSON.parse(onboardingRaw) : null;
@@ -101,7 +110,13 @@ export default function Settings() {
 
   useEffect(() => {
     setReminderTemplate(getEditableReminderTemplate(hostelProfile?.reminderTemplate || DEFAULT_RENT_REMINDER_TEMPLATE));
-  }, [hostelProfile?.id, hostelProfile?.reminderTemplate]);
+    setUpiPaymentLinksEnabled(hostelProfile?.upiPaymentLinksEnabled === true);
+    setUpiAccounts(Array.isArray(hostelProfile?.upiAccounts) ? hostelProfile.upiAccounts.map((account: any) => ({
+      upiId: String(account?.upiId || ''),
+      displayName: String(account?.displayName || ''),
+      isPrimary: account?.isPrimary === true,
+    })) : []);
+  }, [hostelProfile?.id, hostelProfile?.reminderTemplate, hostelProfile?.upiPaymentLinksEnabled, hostelProfile?.upiAccounts]);
 
   const handleSaveHostelDetails = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -139,6 +154,37 @@ export default function Settings() {
       console.error('Failed to save reminder template:', error);
       toast.error('Failed to save reminder template');
       return false;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveUpiSettings = async () => {
+    const accounts = upiAccounts.map(account => ({
+      ...account,
+      upiId: account.upiId.trim(),
+      displayName: account.displayName.trim(),
+    }));
+    if (upiPaymentLinksEnabled && accounts.length === 0) {
+      toast.error('Add a UPI ID before enabling payment links.');
+      return;
+    }
+    const validationError = validateUpiAccounts(accounts);
+    if (validationError) {
+      toast.error(validationError);
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await updateHostelProfile({
+        ...hostelProfile,
+        upiPaymentLinksEnabled,
+        upiAccounts: accounts,
+      });
+      toast.success('UPI payment link settings saved.');
+    } catch (error) {
+      console.error('Failed to save UPI payment link settings:', error);
+      toast.error('Failed to save UPI payment link settings.');
     } finally {
       setIsSaving(false);
     }
@@ -207,23 +253,16 @@ export default function Settings() {
     return `"${text.replace(/"/g, '""')}"`;
   };
 
-  const downloadCsv = (filename: string, headers: string[], rows: unknown[][]) => {
+  const downloadCsv = async (filename: string, headers: string[], rows: unknown[][]) => {
     const csv = [
       headers.map(escapeCsvValue).join(','),
       ...rows.map(row => row.map(escapeCsvValue).join(',')),
     ].join('\r\n');
     const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    await downloadFile(blob, filename);
   };
 
-  const handleExport = (type: string) => {
+  const handleExport = async (type: string) => {
     try {
       const dateStamp = new Intl.DateTimeFormat('en-CA', {
         year: 'numeric',
@@ -279,7 +318,7 @@ export default function Settings() {
           }),
         ];
 
-        downloadCsv(
+        await downloadCsv(
           `residents-${dateStamp}.csv`,
           ['Name', 'Phone', 'Floor', 'Room', 'Bed', 'Join Date', 'Status', 'Payment Status', 'Due Amount', 'Emergency Phone', 'Aadhar', 'Monthly Rent', 'State', 'Country', 'Vacate Date', 'Vacate Reason'],
           rows.map(row => [
@@ -326,15 +365,15 @@ export default function Settings() {
         });
 
         paymentRows.sort((a, b) => String(b[4]).localeCompare(String(a[4])));
-        downloadCsv(
+        await downloadCsv(
           `payments-${dateStamp}.csv`,
           ['Resident Name', 'Phone', 'Room', 'Bed', 'Payment Date', 'Amount', 'Status', 'Method', 'Title', 'Resident ID'],
           paymentRows,
         );
       } else if (type === 'Join requests') {
-        downloadCsv(
+        await downloadCsv(
           `join-requests-${dateStamp}.csv`,
-          ['Name', 'Phone', 'Occupation', 'Preferred Room', 'Preferred Sharing', 'Emergency Contact', 'Aadhar', 'State', 'Country', 'Request Date', 'Status', 'Stay Duration (Days)'],
+          ['Name', 'Phone', 'Occupation', 'Preferred Room', 'Preferred Sharing', 'Emergency Contact', 'Aadhar', 'State', 'Country', 'Request Date', 'Status', 'Stay Duration (Days)', 'Additional Question'],
           joinRequests.map(request => [
             request.name,
             request.phone,
@@ -348,11 +387,12 @@ export default function Settings() {
             request.requestDate,
             request.status,
             request.stayDuration,
+            request.additionalQuestion,
           ]),
         );
       }
 
-      toast.success(`${type} downloaded`);
+      toast.success(`${type} ready to save`);
     } catch (error) {
       console.error(`Failed to export ${type}:`, error);
       toast.error(`Failed to download ${type}`);
@@ -360,10 +400,17 @@ export default function Settings() {
   };
 
   const confirmLogout = async () => {
-    setShowLogoutModal(false);
-    toast.success('Logging out...');
-    await supabase.auth.signOut();
-    navigate(ROUTES.signin.path, { replace: true });
+    try {
+      await unregisterAndroidPushDevice();
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setShowLogoutModal(false);
+      toast.success('Logged out.');
+      navigate(ROUTES.login.path, { replace: true });
+    } catch (error) {
+      console.error('Logout push cleanup failed:', error);
+      toast.error('Could not securely unregister this device. Check your connection and try again.');
+    }
   };
 
   const inputPhone = (value: string | undefined) => (value || '').replace(/\D/g, '').slice(-10);
@@ -431,6 +478,7 @@ export default function Settings() {
   };
 
   const renderContent = () => {
+    if (activeTab === 'notifications') return <NativePushSettings />;
     if (activeTab === 'hostel') {
       return (
         <motion.section key="hostel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_20px_60px_-32px_rgba(15,23,42,0.28)]">
@@ -512,6 +560,30 @@ export default function Settings() {
                 </button>
               </div>
             </Field>
+            <div className="space-y-5 rounded-2xl border border-slate-200 p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-extrabold text-slate-800">UPI Payment Links</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Use your saved UPI IDs to add one payment option to rent reminders. Payments still require your usual verification.</p>
+                </div>
+                <button type="button" role="switch" aria-checked={upiPaymentLinksEnabled} aria-label="Enable UPI Payment Links" onClick={() => setUpiPaymentLinksEnabled(value => !value)} className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', upiPaymentLinksEnabled ? 'bg-[#155dfc]' : 'bg-slate-300')}><span className={cn('absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform', upiPaymentLinksEnabled ? 'left-6' : 'left-1')} /></button>
+              </div>
+              {upiPaymentLinksEnabled && <div className="space-y-3 border-t border-slate-100 pt-4">
+                <p className="text-xs leading-5 text-slate-500">Only the primary account appears in each reminder, to avoid multiple links requesting the same balance. Other saved IDs remain available when you change the primary account.</p>
+                {upiAccounts.map((account, index) => <div key={index} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                  <Field label="UPI ID"><input value={account.upiId} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, upiId: event.target.value } : item))} placeholder="owner@okaxis" className={fieldClassName} autoCapitalize="none" autoCorrect="off" /></Field>
+                  <Field label="Display name" hint="Optional"><input value={account.displayName} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, displayName: event.target.value } : item))} placeholder="Google Pay" className={fieldClassName} /></Field>
+                  <div className="flex gap-2 sm:pb-1">
+                    <button type="button" onClick={() => setUpiAccounts(current => current.map((item, i) => ({ ...item, isPrimary: i === index })))} aria-pressed={account.isPrimary} className={cn('min-h-11 rounded-xl px-3 text-xs font-bold', account.isPrimary ? 'bg-blue-100 text-blue-700' : 'border border-slate-200 bg-white text-slate-600')}>{account.isPrimary ? 'Primary' : 'Set primary'}</button>
+                    <button type="button" aria-label="Delete UPI ID" onClick={() => setUpiAccounts(current => { const remaining = current.filter((_, i) => i !== index); if (account.isPrimary && remaining.length) remaining[0] = { ...remaining[0], isPrimary: true }; return remaining; })} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-500 hover:text-red-600"><Trash2 size={15} /></button>
+                  </div>
+                </div>)}
+                <button type="button" onClick={() => setUpiAccounts(current => [...current, { upiId: '', displayName: '', isPrimary: current.length === 0 }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"><Plus size={15} /> Add UPI ID</button>
+              </div>}
+              <div className="flex justify-end border-t border-slate-100 pt-4">
+                <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
+              </div>
+            </div>
           </div>
         </motion.section>
       );

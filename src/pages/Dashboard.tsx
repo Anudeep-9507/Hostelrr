@@ -10,8 +10,12 @@ import EmptyState from '../components/EmptyState';
 import { PrivatePhotoLink } from '../components/PrivatePhoto';
 import { toast } from 'sonner';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
+import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { reserveExternalWindow } from '../lib/openExternalUrl';
 import { CurrencyNumberFlow } from '../components/ui/number-flow';
 import ResidentAvatar from '../components/ResidentAvatar';
+import { openExternalUrl } from '../lib/openExternalUrl';
+import { SubscriptionExpiryReminder } from '../components/SubscriptionExpiryReminder';
 
 const WhatsAppIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="0" className={className}>
@@ -71,6 +75,7 @@ type DashboardActivity = {
   created_at?: string | null;
   details?: string[];
   notificationType?: 'payments' | 'rooms';
+  subscriptionReminder?: { message: string; expiryContext: string; path: '/subscription' } | null;
 };
 
 type NotificationType = 'all' | 'payments' | 'rooms';
@@ -186,7 +191,8 @@ function getActivityDetails(activity: DashboardActivity) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { floors, residents, pastResidents, activities, joinRequests, rejectJoinRequest, markAsPaid, setActiveBuildingFilter, setActivePaymentsFilter, hostelProfile, sharingRentMap, dashboardStats, isDataLoading } = useApp();
+  const { floors, residents, pastResidents, activities, joinRequests, rejectJoinRequest, markAsPaid, setActiveBuildingFilter, setActivePaymentsFilter, hostelProfile, sharingRentMap, dashboardStats, isDataLoading, subscriptionOverview, isDemoMode } = useApp();
+  const subscriptionReadOnly = !isDemoMode && Boolean(subscriptionOverview) && subscriptionOverview.writable === false;
   const [requestSearch, setRequestSearch] = useState('');
   const [isActivityModalOpen, setIsActivityModalOpen] = useState(false);
   const [activityModalOpenedFromMobile, setActivityModalOpenedFromMobile] = useState(false);
@@ -266,7 +272,7 @@ export default function Dashboard() {
 
   // Automatically pop up join requests modal when new unseen request arrives
   React.useEffect(() => {
-    if (isDataLoading || !hasLoadedSeenJoinRequestIds || !hostelProfile?.id) {
+    if (subscriptionReadOnly || isDataLoading || !hasLoadedSeenJoinRequestIds || !hostelProfile?.id) {
       return;
     }
 
@@ -281,17 +287,25 @@ export default function Dashboard() {
         setIsJoinRequestsModalOpen(true);
       }
     }
-  }, [isDataLoading, hasLoadedSeenJoinRequestIds, hostelProfile?.id, joinRequests, seenJoinRequestIds]);
+  }, [subscriptionReadOnly, isDataLoading, hasLoadedSeenJoinRequestIds, hostelProfile?.id, joinRequests, seenJoinRequestIds]);
+
+  React.useEffect(() => {
+    if (!subscriptionReadOnly) return;
+    setIsJoinRequestsModalOpen(false);
+    setIsActivityModalOpen(false);
+    setIsRevenueInfoModalOpen(false);
+  }, [subscriptionReadOnly]);
 
   // Open activity modal if navigated from mobile Activity button
   React.useEffect(() => {
+    if (subscriptionReadOnly) return;
     if ((location.state as any)?.showActivity) {
       setIsActivityModalOpen(true);
       setActivityModalOpenedFromMobile(true);
       // Consume route state once so modal does not reopen on later dashboard updates
       navigate(location.pathname, { replace: true, state: {} });
     }
-  }, [activities, location.pathname, location.state, navigate]);
+  }, [subscriptionReadOnly, activities, location.pathname, location.state, navigate]);
 
   React.useEffect(() => {
     if ((location.state as any)?.showJoinRequests) {
@@ -301,6 +315,7 @@ export default function Dashboard() {
   }, [location.pathname, location.state, navigate]);
 
   const handleOpenJoinRequestsModal = () => {
+    if (subscriptionReadOnly) return;
     setIsJoinRequestsModalOpen(true);
   };
 
@@ -314,6 +329,7 @@ export default function Dashboard() {
   };
 
   const handleOpenActivityModal = () => {
+    if (subscriptionReadOnly) return;
     setIsActivityModalOpen(true);
     setActivityModalOpenedFromMobile(false);
     // Mark all current activities as seen when manually opening modal
@@ -431,6 +447,30 @@ export default function Dashboard() {
         <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 tracking-[-0.04em] mb-2 leading-tight">Welcome back, {hostelProfile?.ownerName?.split(' ')[0] || "Owner"}</h1>
         <p className="max-w-[65ch] text-sm sm:text-base text-slate-500">Here's what's happening at <span className="font-bold text-slate-800">{hostelProfile?.hostelName || "your hostel"}</span> today.</p>
       </div>
+
+      {joinRequests.length > 0 && (
+        <div className="-mt-3 mb-1 flex flex-col gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-white text-indigo-600 shadow-sm">
+              <UserPlus className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-900">
+                {joinRequests.length} join request{joinRequests.length === 1 ? '' : 's'}
+              </p>
+              <p className="mt-0.5 text-xs font-medium text-indigo-700/80">Applicants waiting for your review</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenJoinRequestsModal}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-bold text-indigo-700 shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50"
+          >
+            Review requests
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {reservedResidentsCount > 0 && (
         <div className="-mt-3 mb-1 flex flex-col gap-3 rounded-2xl border border-blue-100 bg-blue-50/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -678,22 +718,40 @@ export default function Dashboard() {
                           : r.paymentStatus === 'partially_paid'
                             ? 'Partially'
                             : 'Pending';
-                        const sendReminder = () => {
-                          const msg = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
+                        const sendReminder = async () => {
+                          if (!getWhatsAppUrl(r.phone, '')) {
+                            toast.error('Invalid Indian mobile number');
+                            return;
+                          }
+                          if (hostelProfile?.upiPaymentLinksEnabled && r.paymentStatus === 'paid') {
+                            toast.info('No rent payment is due for this resident.');
+                            return;
+                          }
+                          let msg = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
                             name: r.name,
                             amount: r.dueAmount,
                             room: roomNum,
                             dueDate: r.dueDate ? formatDate(r.dueDate) : 'Today',
                             hostelName: hostelProfile?.hostelName || 'My Hostel',
                           });
+                          const pendingWindow = hostelProfile?.upiPaymentLinksEnabled ? reserveExternalWindow() : null;
+                          if (hostelProfile?.upiPaymentLinksEnabled) {
+                            try {
+                              msg = await appendOptionalRentPaymentLink(msg, { enabled: true, hostelId: hostelProfile.id, residentId: r.id });
+                            } catch (error) {
+                              console.error('Could not add rent payment link:', error);
+                              pendingWindow?.close();
+                              toast.error('Could not prepare UPI payment link. Reminder was not opened.');
+                              return;
+                            }
+                          }
                           const waUrl = getWhatsAppUrl(r.phone, msg);
                           if (!waUrl) {
+                            pendingWindow?.close();
                             toast.error('Invalid Indian mobile number');
                             return;
                           }
-                          if (!window.open(waUrl, '_blank')) {
-                            toast.error('Your browser blocked the WhatsApp tab. Allow pop-ups for Hostelrr and try again.');
-                          }
+                          void openExternalUrl(waUrl, true, pendingWindow).catch(() => toast.error('Could not open WhatsApp.'));
                         };
 
                         return (
@@ -847,13 +905,15 @@ export default function Dashboard() {
                              )}
                            </div>
                            <p className="text-sm text-gray-500 mt-1">{req.phone}</p>
-                         {(req.occupation || req.preferredRoom || req.preferredSharing) && (
+                         {(req.occupation || req.preferredRoom || req.preferredSharing || req.stayDuration) && (
                            <div className="flex flex-wrap gap-2 mt-2">
                              {req.occupation && <span className="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full border border-gray-200">{req.occupation}</span>}
                              {req.preferredRoom && <span className="text-[10px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">Room: {req.preferredRoom}</span>}
                              {req.preferredSharing && <span className="text-[10px] bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-full">Sharing: {req.preferredSharing}</span>}
+                             {req.stayDuration && <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">Stay: {req.stayDuration} days</span>}
                            </div>
                          )}
+                         {req.additionalQuestion && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700"><span className="font-semibold">Question:</span> {req.additionalQuestion}</p>}
                          {(req.photoPath || req.photoUrl) && (
                            <div className="flex flex-wrap gap-2 mt-2">
                              <PrivatePhotoLink
@@ -888,6 +948,10 @@ export default function Dashboard() {
                            href={`https://wa.me/${(req.phone || '').replace(/[^0-9]/g, '').startsWith('91') && (req.phone || '').replace(/[^0-9]/g, '').length === 12 ? (req.phone || '').replace(/[^0-9]/g, '') : ((req.phone || '').replace(/[^0-9]/g, '').length === 10 ? '91' + (req.phone || '').replace(/[^0-9]/g, '') : (req.phone || '').replace(/[^0-9]/g, ''))}`}
                            target="_blank"
                            rel="noopener noreferrer"
+                           onClick={(event) => {
+                             event.preventDefault();
+                             void openExternalUrl(event.currentTarget.href, true).catch(() => toast.error('Could not open WhatsApp.'));
+                           }}
                            className="flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 bg-[#28a745] hover:bg-[#218838] text-white rounded-xl text-xs font-bold transition-colors shadow-sm sm:flex-1"
                          >
                            <WhatsAppIcon className="w-4 h-4" /> WhatsApp
@@ -976,12 +1040,14 @@ export default function Dashboard() {
                     </div>
                     <div className="flex min-w-0 flex-col flex-1 pt-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-medium text-sm text-gray-900">{a.text}</span>
+                        {a.subscriptionReminder
+                          ? <SubscriptionExpiryReminder reminder={a.subscriptionReminder} />
+                          : <span className="font-medium text-sm text-gray-900">{a.text}</span>}
                         {!seenActivityIds.has(a.id) && (
                           <span className="px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-bold uppercase tracking-wider leading-none">New</span>
                         )}
                       </div>
-                      {a.details?.length > 0 && (
+                      {!a.subscriptionReminder && a.details?.length > 0 && (
                         <p className="mt-1 text-xs leading-4 text-gray-500">{a.details.join(' • ')}</p>
                       )}
                       <span className="text-xs text-gray-500 mt-0.5">{a.time}</span>
@@ -1066,6 +1132,7 @@ export default function Dashboard() {
                             {req.areaAndCity && <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] text-slate-700">{req.areaAndCity}</span>}
                           </div>
                         )}
+                        {req.additionalQuestion && <p className="mt-2 rounded-xl border border-slate-100 bg-slate-50 p-3 text-sm leading-5 text-slate-700"><span className="font-semibold text-slate-900">Question for you:</span> {req.additionalQuestion}</p>}
                         {(req.photoPath || req.photoUrl) && (
                           <div className="flex flex-wrap gap-2 mt-2">
                             <PrivatePhotoLink
@@ -1100,6 +1167,10 @@ export default function Dashboard() {
                         href={`https://wa.me/${(req.phone || '').replace(/[^0-9]/g, '').startsWith('91') && (req.phone || '').replace(/[^0-9]/g, '').length === 12 ? (req.phone || '').replace(/[^0-9]/g, '') : ((req.phone || '').replace(/[^0-9]/g, '').length === 10 ? '91' + (req.phone || '').replace(/[^0-9]/g, '') : (req.phone || '').replace(/[^0-9]/g, ''))}`}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void openExternalUrl(event.currentTarget.href, true).catch(() => toast.error('Could not open WhatsApp.'));
+                        }}
                         className="flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 bg-[#28a745] hover:bg-[#218838] text-white rounded-xl text-xs font-bold transition-colors shadow-sm sm:flex-1"
                       >
                         <WhatsAppIcon className="w-4 h-4" /> WhatsApp
@@ -1120,16 +1191,17 @@ export default function Dashboard() {
           </div>
         )}
         {isActivityModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease: 'easeOut' }} className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
             <div
               className="absolute inset-0 bg-gray-900/40 backdrop-blur-sm"
               onClick={handleCloseActivityModal}
             ></div>
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white rounded-t-3xl sm:rounded-3xl shadow-xl w-full sm:max-w-2xl max-h-[100dvh] sm:max-h-[85dvh] overflow-hidden flex flex-col relative z-10"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="relative z-10 flex h-[88dvh] max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:h-[min(82dvh,46rem)] sm:max-h-[85dvh] sm:max-w-2xl sm:rounded-3xl"
             >
               <div className="shrink-0 p-4 sm:p-6 border-b border-gray-100 bg-gray-50/50 space-y-3">
                 <div className="flex justify-between items-center gap-3">
@@ -1174,7 +1246,7 @@ export default function Dashboard() {
                 ) : (
                   filteredActivityFeed.map((a) => (
                     <div key={a.id} className={cn("flex items-start gap-3 sm:gap-4 p-3 sm:p-4 hover:bg-gray-50 rounded-xl transition-colors border group", seenActivityIds.has(a.id) ? "border-transparent hover:border-gray-100" : "border-blue-100/50 bg-blue-50/50")}>
-                      <div className={cn("flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-full shrink-0 group-hover:scale-110 transition-transform", a.icon === 'AlertCircle' ? "bg-orange-50 text-orange-600" : "bg-blue-50 text-blue-600")}>
+                      <div className={cn("flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-full shrink-0", a.icon === 'AlertCircle' ? "bg-orange-50 text-orange-600" : "bg-blue-50 text-blue-600")}>
                         {a.icon === 'UserPlus' && <Users className="w-5 h-5 sm:w-6 sm:h-6" />}
                         {a.icon === 'IndianRupee' && <IndianRupee className="w-5 h-5 sm:w-6 sm:h-6" />}
                         {a.icon === 'LogOut' && <LogOut className="w-5 h-5 sm:w-6 sm:h-6" />}
@@ -1183,12 +1255,14 @@ export default function Dashboard() {
                       </div>
                       <div className="flex min-w-0 flex-col flex-1 pt-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-sm sm:text-base text-gray-900">{a.text}</span>
+                          {a.subscriptionReminder
+                            ? <SubscriptionExpiryReminder reminder={a.subscriptionReminder} />
+                            : <span className="font-medium text-sm sm:text-base text-gray-900">{a.text}</span>}
                           {!seenActivityIds.has(a.id) && (
                             <span className="px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-bold uppercase tracking-wider leading-none">New</span>
                           )}
                         </div>
-                        {a.details?.length > 0 && (
+                        {!a.subscriptionReminder && a.details?.length > 0 && (
                           <p className="mt-1 text-xs leading-5 text-gray-500">{a.details.join(' • ')}</p>
                         )}
                         <span className="text-sm text-gray-500 mt-1 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{a.time}</span>
@@ -1198,7 +1272,7 @@ export default function Dashboard() {
                 )}
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

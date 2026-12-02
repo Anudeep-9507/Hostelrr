@@ -1,15 +1,20 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ROUTES } from '../routes/routes';
 import { QRCodeSVG } from 'qrcode.react';
 import { X, Download, ExternalLink, Eye, Loader2, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { toPng } from 'html-to-image';
 import HostelQrPoster from './HostelQrPoster';
+import { getPublicJoinUrl } from '../lib/appUrls';
+import { openExternalUrl } from '../lib/openExternalUrl';
+import { downloadFile } from '../lib/downloadFile';
 
 const LOGO_URL =
   'https://res.cloudinary.com/dfkfysygf/image/upload/v1795005162/hostelrr_selected_logo_sgnck0.png';
+
+const TRANSPARENT_PIXEL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 /** Fetch an image URL and return a base64 data URL (avoids CORS taint in html-to-image). */
 async function fetchBase64(url: string): Promise<string> {
@@ -37,6 +42,7 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
   useEffect(() => {
     if (!isOpen) return;
     fetchBase64(LOGO_URL)
+      .catch(() => fetchBase64('/hostelrr-logo.png'))
       .then(setLogoBase64)
       .catch(() => setLogoBase64(null)); // fallback to "H" block in poster
   }, [isOpen]);
@@ -53,7 +59,7 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
   // The hostel ID makes the QR link unique and lets public visitors resolve the
   // correct hostel without relying on the owner's signed-in browser state.
   const urlSlug = hostelProfile.id;
-  const joinUrl = `${window.location.origin}/join/${urlSlug}`;
+  const joinUrl = getPublicJoinUrl(urlSlug);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(joinUrl);
@@ -92,11 +98,8 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
     setGenerating(true);
     try {
       const url = previewDataUrl ?? (await capturePoster());
-      const a = document.createElement('a');
-      a.download = `hostelrr-${urlSlug}-qr-poster.png`;
-      a.href = url;
-      a.click();
-      toast.success('Poster downloaded!');
+      await downloadFile(url, `hostelrr-${urlSlug}-qr-poster.png`);
+      toast.success('Poster ready to save');
     } catch (e) {
       console.error(e);
       toast.error('Download failed. Try again.');
@@ -131,14 +134,32 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
           {/* Body */}
           <div className="p-8 text-center bg-gray-50/50 overflow-y-auto">
             <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 inline-block mb-6">
-              <QRCodeSVG
-                id="qr-code-svg"
-                value={joinUrl}
-                size={200}
-                level="H"
-                includeMargin={false}
-                fgColor="#0F172A"
-              />
+              <div className="relative inline-block">
+                <QRCodeSVG
+                  id="qr-code-svg"
+                  value={joinUrl}
+                  size={200}
+                  level="H"
+                  includeMargin={false}
+                  fgColor="#0F172A"
+                  imageSettings={{
+                    src: TRANSPARENT_PIXEL,
+                    height: 44,
+                    width: 44,
+                    excavate: true,
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white p-1.5 shadow-sm ring-2 ring-blue-100"
+                  aria-hidden="true"
+                >
+                  <img
+                    src={logoBase64 || '/hostelrr-logo.png'}
+                    alt=""
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              </div>
             </div>
 
             <h3 className="text-lg font-bold text-gray-900 mb-1">{hostelName}</h3>
@@ -147,10 +168,14 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
             <div className="flex flex-col gap-3">
               {/* Open form */}
               <a
-                href={`${ROUTES.join.path}/${urlSlug}`}
+                href={joinUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExternalUrl(joinUrl);
+                }}
                 className="flex items-center justify-center gap-2 bg-[#1D4ED8] hover:bg-[#1e40af] text-white py-3 rounded-xl text-sm font-semibold transition-colors shadow-sm"
               >
                 Open Form to Test <ExternalLink className="w-4 h-4" />

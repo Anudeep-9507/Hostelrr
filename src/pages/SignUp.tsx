@@ -57,7 +57,7 @@ export default function SignUp() {
 
   const navigateToSignIn = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
-    navigate(ROUTES.signin.path);
+    navigate(ROUTES.login.path);
   };
 
   return (
@@ -75,7 +75,7 @@ export default function SignUp() {
         </h2>
         <p className="mt-2 text-center text-sm text-gray-600">
           Already have an account?{' '}
-          <a href="/signin" onClick={navigateToSignIn} className="font-medium text-blue-600 hover:text-blue-500 transition-colors">
+          <a href="/login" onClick={navigateToSignIn} className="font-medium text-blue-600 hover:text-blue-500 transition-colors">
             Log in
           </a>
         </p>

@@ -12,16 +12,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const objectPattern = (prefix: string) => new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[0-9a-f-]+\\.(jpg|png|webp)$`, 'i');
 
 const env = (name: string) => Deno.env.get(name) || '';
-const allowedOrigins = (env('APP_ALLOWED_ORIGINS') || '').split(',').map((value) => {
+const configuredOrigins = (env('APP_ALLOWED_ORIGINS') || '').split(',').map((value) => {
   const candidate = value.trim();
   if (!candidate) return '';
   try {
     const parsed = new URL(candidate);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : '';
+    return ['http:', 'https:', 'capacitor:'].includes(parsed.protocol) ? parsed.origin : '';
   } catch { return ''; }
 }).filter(Boolean);
+// Capacitor's standard WebView origins are exact, fixed values; keep web origins configured above.
+const allowedOrigins = [...new Set([...configuredOrigins, 'http://localhost', 'capacitor://localhost'])];
 function corsHeadersFor(origin: string | null): HeadersInit {
-  const allowed = origin && allowedOrigins.includes(origin) ? origin : '';
+  // Native Capacitor requests may preflight without Origin. A wildcard is safe here:
+  // originless write actions are still authenticated and owner-authorized below.
+  const allowed = origin ? (allowedOrigins.includes(origin) ? origin : '') : '*';
   return {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
@@ -200,7 +204,9 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const action = String(body.action || '');
     requestAction = action;
-    if (action !== 'cleanup' && (!origin || !allowedOrigins.includes(origin))) return response({ error: 'Origin not allowed' }, 403, cors);
+    const isPublic = action === 'join-intent' || action === 'join-submit' || action === 'join-abort' || action === 'cleanup';
+    if (action !== 'cleanup' && origin && !allowedOrigins.includes(origin)) return response({ error: 'Origin not allowed' }, 403, cors);
+    if (!origin && isPublic && action !== 'cleanup') return response({ error: 'Origin required' }, 403, cors);
     const url = env('SUPABASE_URL');
     const anonKey = env('SUPABASE_ANON_KEY');
     const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
@@ -212,7 +218,6 @@ Deno.serve(async (req: Request) => {
       const { data: authorized, error } = await admin.rpc('authorize_r2_photo_cleanup', { p_token: tokenValue });
       if (error || authorized !== true) return response({ error: 'Unauthorized' }, 401);
     }
-    const isPublic = action === 'join-intent' || action === 'join-submit' || action === 'join-abort' || action === 'cleanup';
     let userId = '';
     let authenticatedClient: ReturnType<typeof createClient> | null = null;
     if (!isPublic) {
@@ -432,6 +437,28 @@ Deno.serve(async (req: Request) => {
 
     if (action === 'join-submit') {
       const request = body.request || {};
+      const applicantName = String(request.name || '').trim();
+      const applicantPhone = String(request.phone || '').replace(/\D/g, '');
+      const emergencyContact = String(request.emergencyContact || '').replace(/\D/g, '');
+      const aadharNumber = String(request.aadharNumber || '').replace(/\D/g, '');
+      const occupation = String(request.occupation || '');
+      const state = String(request.state || '').trim();
+      const country = String(request.country || '').trim();
+      const stayDurationDays = request.stayDurationDays == null || request.stayDurationDays === ''
+        ? null
+        : Number(request.stayDurationDays);
+      const additionalQuestion = String(request.additionalQuestion || '').trim();
+      if (!applicantName || applicantName.length > 120) return response({ error: 'Enter your name (up to 120 characters).' }, 400);
+      if (!/^\d{10}$/.test(applicantPhone)) return response({ error: 'Enter a valid 10-digit phone number.' }, 400);
+      if (!/^\d{10}$/.test(emergencyContact)) return response({ error: 'Enter a valid 10-digit emergency contact.' }, 400);
+      if (!/^\d{12}$/.test(aadharNumber)) return response({ error: 'Enter a valid 12-digit Aadhaar number.' }, 400);
+      if (!['Student', 'Employee', 'Other'].includes(occupation)) return response({ error: 'Choose your occupation.' }, 400);
+      if (!state || state.length > 100) return response({ error: 'Enter your state (up to 100 characters).' }, 400);
+      if (!country || country.length > 100) return response({ error: 'Enter your country (up to 100 characters).' }, 400);
+      if (stayDurationDays !== null && (!Number.isInteger(stayDurationDays) || stayDurationDays < 1 || stayDurationDays > 36500)) {
+        return response({ error: 'Stay duration must be a whole number from 1 to 36500 days.' }, 400);
+      }
+      if (additionalQuestion.length > 1000) return response({ error: 'Your question must be 1000 characters or fewer.' }, 400);
       const uploadId = String(body.uploadId || '');
       if (uploadId && !UUID.test(uploadId)) return response({ error: 'Invalid upload intent' }, 400);
       const { data: intent, error: intentError } = uploadId ? await admin.from('join_photo_upload_intents').select('*').eq('id', uploadId).maybeSingle() : { data: null, error: null };
@@ -473,13 +500,14 @@ Deno.serve(async (req: Request) => {
         });
         photoPath = promoted.finalKey;
       }
-      const { data, error } = await admin.rpc('create_join_request_with_photo_intent', {
+      const { data, error } = await admin.rpc('create_join_request_with_photo_intent_v2', {
         p_upload_id: intent?.id || null, p_token_hash: intent ? submitTokenHash : null,
-        p_request_id: requestId, p_hostel_id: request.hostelId, p_name: request.name, p_phone: request.phone,
-        p_emergency_contact: request.emergencyContact || null, p_occupation: request.occupation || null,
-        p_preferred_room: request.preferredRoom || null, p_aadhar_number: request.aadharNumber || null,
+        p_request_id: requestId, p_hostel_id: request.hostelId, p_name: applicantName, p_phone: applicantPhone,
+        p_emergency_contact: emergencyContact, p_occupation: occupation,
+        p_preferred_room: request.preferredRoom || null, p_aadhar_number: aadharNumber,
         p_photo_path: photoPath, p_area_and_city: request.areaAndCity || null,
-        p_state: request.state || null, p_country: request.country || 'India', p_preferred_sharing: request.preferredSharing || null,
+        p_state: state, p_country: country, p_preferred_sharing: request.preferredSharing || null,
+        p_stay_duration_days: stayDurationDays, p_additional_question: additionalQuestion || null,
       });
       if (error) {
         if (intent && photoPath) {

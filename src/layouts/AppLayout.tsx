@@ -21,9 +21,11 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { addDaysToDateOnly, cn, getNamesFromIds, getTodayIST, isResidentReserved } from '../lib/utils';
+import { unregisterAndroidPushDevice } from '../lib/nativePush';
 import AddResidentModal from '../components/AddResidentModal';
 import QRCodeModal from '../components/QRCodeModal';
 import ContactSupportModal from '../components/ContactSupportModal';
+import SubscriptionAccessModal from '../components/SubscriptionAccessModal';
 import DefaultAvatar from '../components/DefaultAvatar';
 import { BorderBeam } from '../components/ui/border-beam';
 import { supabase } from '../supabaseClient';
@@ -43,6 +45,10 @@ export default function AppLayout() {
   const [addResidentData, setAddResidentData] = useState<any>(null);
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isSubscriptionAccessModalOpen, setIsSubscriptionAccessModalOpen] = useState(false);
+  const subscriptionReadOnly = !isDemoMode && Boolean(subscriptionOverview) && subscriptionOverview.writable === false;
+  const subscriptionManagementPage = location.pathname === ROUTES.subscription.path || location.pathname === ROUTES.adminSubscriptions.path;
+  const promptSubscriptionRenewal = () => setIsSubscriptionAccessModalOpen(true);
 
   const getSeenActivityStorageKey = () => `hostelrr_seen_activity_ids:${hostelProfile?.id || 'default'}`;
 
@@ -101,10 +107,12 @@ export default function AppLayout() {
     )
   ).length;
   const today = getTodayIST();
+  const fourteenDaysFromNow = addDaysToDateOnly(today, 14);
   const vacatingSoonCount = residents.filter((resident) =>
     !isResidentReserved(resident, floors) &&
     Boolean(resident.vacatingDate) &&
-    String(resident.vacatingDate).slice(0, 10) >= today
+    String(resident.vacatingDate).slice(0, 10) >= today &&
+    String(resident.vacatingDate).slice(0, 10) <= fourteenDaysFromNow
   ).length;
 
   const joinRequestNotificationState = React.useRef<{ hostelId: string; ids: Set<string> } | null>(null);
@@ -133,6 +141,10 @@ export default function AppLayout() {
             type="button"
             onClick={() => {
               toast.dismiss(toastId);
+              if (subscriptionReadOnly) {
+                promptSubscriptionRenewal();
+                return;
+              }
               navigate(ROUTES.dashboard.path, { state: { showJoinRequests: true } });
             }}
             className="w-full rounded-xl border border-blue-200 bg-white p-4 text-left shadow-lg transition-colors hover:bg-blue-50"
@@ -145,7 +157,7 @@ export default function AppLayout() {
       });
 
     joinRequestNotificationState.current = { hostelId: hostelProfile.id, ids: currentIds };
-  }, [isDataLoading, joinRequests, hostelProfile?.id, navigate]);
+  }, [isDataLoading, joinRequests, hostelProfile?.id, navigate, subscriptionReadOnly]);
 
   React.useEffect(() => {
     if (isDataLoading || !hostelProfile?.id) {
@@ -179,6 +191,10 @@ export default function AppLayout() {
             type="button"
             onClick={() => {
               toast.dismiss(toastId);
+              if (subscriptionReadOnly) {
+                promptSubscriptionRenewal();
+                return;
+              }
               navigate(ROUTES.residents.path, { state: { showVacatingSoon: true } });
             }}
             className="w-full rounded-xl border border-orange-200 bg-white p-4 text-left shadow-lg transition-colors hover:bg-orange-50"
@@ -191,18 +207,29 @@ export default function AppLayout() {
       });
 
     vacatingNotificationState.current = { hostelId: hostelProfile.id, keys: currentKeys };
-  }, [isDataLoading, residents, hostelProfile?.id, navigate]);
+  }, [isDataLoading, residents, hostelProfile?.id, navigate, subscriptionReadOnly]);
 
   const hostelDisplayName = hostelProfile?.hostelName || 'My Hostel';
   const ownerDisplayName = hostelProfile?.ownerName || 'Hostel Owner';
-  const subscriptionReadOnly = !isDemoMode && Boolean(subscriptionOverview) && subscriptionOverview.writable === false;
-  const subscriptionManagementPage = location.pathname === ROUTES.subscription.path || location.pathname === ROUTES.adminSubscriptions.path;
+
+  React.useEffect(() => {
+    if (!subscriptionReadOnly) {
+      setIsSubscriptionAccessModalOpen(false);
+      return;
+    }
+    setIsAddResidentModalOpen(false);
+    setIsQRModalOpen(false);
+  }, [subscriptionReadOnly]);
 
   // Derive active tab from current route
   const activeTab = ROUTE_TO_TAB[location.pathname] || 'dashboard';
 
   React.useEffect(() => {
     const handleOpenAddModal = (e: any) => {
+      if (subscriptionReadOnly) {
+        promptSubscriptionRenewal();
+        return;
+      }
       if (e.detail) {
         setAddResidentData(e.detail);
       } else {
@@ -213,7 +240,7 @@ export default function AppLayout() {
 
     window.addEventListener('open-add-resident-modal', handleOpenAddModal);
     return () => window.removeEventListener('open-add-resident-modal', handleOpenAddModal);
-  }, []);
+  }, [subscriptionReadOnly]);
 
   const navItems = SIDEBAR_NAV_ITEMS.map(({ routeKey, tabId }) => {
     const route = ROUTES[routeKey];
@@ -273,6 +300,10 @@ export default function AppLayout() {
   const searchResults = calculateSearchResults();
 
   const handleSelectResident = (residentId: string) => {
+    if (subscriptionReadOnly) {
+      promptSubscriptionRenewal();
+      return;
+    }
     setGlobalSearch('');
     setIsSearchOpen(false);
     setGlobalSelectedResidentId(residentId);
@@ -280,6 +311,10 @@ export default function AppLayout() {
   };
 
   const handleSelectRoom = (roomId: string) => {
+    if (subscriptionReadOnly) {
+      promptSubscriptionRenewal();
+      return;
+    }
     setGlobalSearch('');
     setIsSearchOpen(false);
     setGlobalSelectedRoomId(roomId);
@@ -355,7 +390,11 @@ export default function AppLayout() {
                 <button
                   key={item.id}
                   onClick={() => {
-                    navigate(TAB_TO_ROUTE[item.id] || ROUTES.dashboard.path);
+                    if (subscriptionReadOnly && TAB_TO_ROUTE[item.id] !== ROUTES.subscription.path) {
+                      promptSubscriptionRenewal();
+                    } else {
+                      navigate(TAB_TO_ROUTE[item.id] || ROUTES.dashboard.path);
+                    }
                     setIsMobileMenuOpen(false);
                   }}
                   title={isSidebarCollapsed ? item.label : undefined}
@@ -445,9 +484,16 @@ export default function AppLayout() {
               >
                 <button
                   onClick={async () => {
-                    toast.success('Logging out...');
-                    await supabase.auth.signOut();
-                    navigate(ROUTES.signin.path, { replace: true });
+                    try {
+                      await unregisterAndroidPushDevice();
+                      const { error } = await supabase.auth.signOut();
+                      if (error) throw error;
+                      toast.success('Logged out.');
+                      navigate(ROUTES.login.path, { replace: true });
+                    } catch (error) {
+                      console.error('Logout push cleanup failed:', error);
+                      toast.error('Could not securely unregister this device. Check your connection and try again.');
+                    }
                   }}
                   className="w-full flex items-center gap-3 px-4 py-3 text-red-600 hover:bg-red-50 transition-colors font-semibold text-sm"
                 >
@@ -550,7 +596,7 @@ export default function AppLayout() {
                               >
                                 <div>
                                   <div className="text-sm font-medium text-gray-900">{r.name}</div>
-                                  <div className="text-xs text-gray-500">Room {getNamesFromIds(floors, r.roomId, undefined).roomName}</div>
+                                  <div className="text-xs text-gray-500">{getNamesFromIds(floors, r.roomId, undefined).roomName}</div>
                                 </div>
                                 <Users className="w-4 h-4 text-gray-400" />
                               </button>
@@ -577,7 +623,7 @@ export default function AppLayout() {
                               >
                                 <div className="flex items-start justify-between gap-3">
                                   <div>
-                                    <div className="text-sm font-medium text-gray-900">Room {room.number}</div>
+                                    <div className="text-sm font-medium text-gray-900">{room.number}</div>
                                     <div className="text-xs text-gray-500">{room.floorName}</div>
                                   </div>
                                   <BedDouble className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />
@@ -617,7 +663,7 @@ export default function AppLayout() {
               )}
             </div>
             <button
-              onClick={() => setIsQRModalOpen(true)}
+              onClick={() => subscriptionReadOnly ? promptSubscriptionRenewal() : setIsQRModalOpen(true)}
               className="flex h-10 shrink-0 items-center gap-2 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 text-indigo-700 px-2.5 sm:px-3 py-2 rounded-xl text-sm font-semibold transition-colors"
             >
               <QrCode className="w-4 h-4" />
@@ -626,7 +672,11 @@ export default function AppLayout() {
             {/* Notifications */}
             <button
               onClick={() => {
-                navigate(ROUTES.dashboard.path, { state: { showActivity: true } });
+                if (subscriptionReadOnly) {
+                  promptSubscriptionRenewal();
+                } else {
+                  navigate(ROUTES.dashboard.path, { state: { showActivity: true } });
+                }
               }}
               className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-2 text-sm font-semibold text-blue-700 transition-colors relative hover:bg-blue-100"
             >
@@ -648,17 +698,27 @@ export default function AppLayout() {
         </header>
 
         {/* Page Content — rendered by React Router */}
-        <div className="app-surface flex-1 min-w-0 overflow-x-hidden overflow-y-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
+        <div className="app-surface flex-1 min-w-0 overflow-x-hidden overflow-y-auto overscroll-y-contain scroll-smooth [-webkit-overflow-scrolling:touch] pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
           {subscriptionReadOnly && !subscriptionManagementPage && (
             <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-8">
               <span>Your subscription has expired. The dashboard is read-only.</span>
               <button onClick={() => navigate(ROUTES.subscription.path)} className="font-bold text-indigo-700 underline underline-offset-2">Review renewal options</button>
             </div>
           )}
-          <div inert={subscriptionReadOnly && !subscriptionManagementPage ? true : undefined}>
-            <ErrorBoundary>
-              <Outlet />
-            </ErrorBoundary>
+          <div className="relative min-h-full">
+            <div inert={subscriptionReadOnly && !subscriptionManagementPage ? true : undefined}>
+              <ErrorBoundary>
+                <Outlet />
+              </ErrorBoundary>
+            </div>
+            {subscriptionReadOnly && !subscriptionManagementPage && (
+              <button
+                type="button"
+                aria-label="Subscription expired. Open renewal options."
+                onClick={promptSubscriptionRenewal}
+                className="absolute inset-0 z-20 min-h-full w-full cursor-not-allowed bg-transparent"
+              />
+            )}
           </div>
         </div>
       </main>
@@ -666,7 +726,7 @@ export default function AppLayout() {
       {/* Mobile Bottom Navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white/95 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
         <div className="mx-auto grid max-w-md grid-cols-5 gap-1">
-          {navItems.filter((item) => item.id !== 'notes').map((item) => {
+          {navItems.filter((item) => item.id !== 'notes' && item.id !== 'subscription').map((item) => {
             const isHistorySlot = item.id === 'settings';
             const Icon = isHistorySlot ? History : item.icon;
             const paymentsView = (location.state as any)?.paymentsView;
@@ -685,7 +745,9 @@ export default function AppLayout() {
               <button
                 key={item.id}
                 onClick={() => {
-                  if (isHistorySlot) {
+                  if (subscriptionReadOnly) {
+                    promptSubscriptionRenewal();
+                  } else if (isHistorySlot) {
                     navigate(ROUTES.payments.path, { state: { paymentsView: 'history' } });
                   } else if (item.id === 'payments') {
                     navigate(ROUTES.payments.path, { state: { paymentsView: 'payments' } });
@@ -726,6 +788,18 @@ export default function AppLayout() {
       <ContactSupportModal
         isOpen={isSupportModalOpen}
         onClose={() => setIsSupportModalOpen(false)}
+      />
+      <SubscriptionAccessModal
+        isOpen={isSubscriptionAccessModalOpen}
+        onClose={() => setIsSubscriptionAccessModalOpen(false)}
+        onRenew={() => {
+          setIsSubscriptionAccessModalOpen(false);
+          navigate(ROUTES.subscription.path);
+        }}
+        onHelp={() => {
+          setIsSubscriptionAccessModalOpen(false);
+          openSupportModal();
+        }}
       />
       <Toaster position="top-right" richColors expand={true} visibleToasts={9} closeButton />
     </div>

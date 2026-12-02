@@ -3,3 +3,33 @@
 # Owner actions validate the bearer token internally; public join actions are
 # constrained by one-time upload intents, rate limits, and database checks.
 verify_jwt = false
+
+[functions.push-devices]
+# New publishable API keys are not JWTs; the function verifies the user access
+# token itself with Supabase Auth before deriving token ownership.
+verify_jwt = false
+
+[functions.push-activity]
+# Called only by the configured Database Webhook, authenticated with its own
+# PUSH_WEBHOOK_SECRET header before reading activity records or sending FCM.
+verify_jwt = false
+
+[functions.create-subscription-payment]
+verify_jwt = true
+
+[functions.verify-subscription-payment]
+verify_jwt = true
+
+[functions.rent-reminder-payment-link]
+verify_jwt = true
+
+[functions.cashfree-subscription-webhook]
+# Cashfree authenticates this function with its signed raw-body webhook headers.
+verify_jwt = false
+
+[project]
+id = "hostelrr"
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed/seed.sql"]

@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const page = await readFile(new URL('../src/pages/Subscription.tsx', import.meta.url), 'utf8');
+const adminPage = await readFile(new URL('../src/pages/AdminSubscriptionDetail.tsx', import.meta.url), 'utf8');
+const adminApi = await readFile(new URL('../supabase/functions/admin-api/index.ts', import.meta.url), 'utf8');
+const createPayment = await readFile(new URL('../supabase/functions/create-subscription-payment/index.ts', import.meta.url), 'utf8');
+const supabaseApi = await readFile(new URL('../src/lib/supabaseAPI.ts', import.meta.url), 'utf8');
+
+test('hostels without a subscription row see setup guidance and no checkout', () => {
+  assert.match(page, /!subscription \? <div[^>]*>Your subscription agreement is being configured by Hostelrr\. Please contact support\./);
+  assert.doesNotMatch(page, /!subscription[\s\S]{0,500}startPayment/);
+});
+
+test('owner pricing and checkout use only the agreement quote', () => {
+  assert.match(page, /quoteHostelSubscriptionPrice\(hostelProfile\.id\)/);
+  assert.match(page, /agreementPriced = Boolean\(quoteDetails\?\.agreement_revision_id\)/);
+  assert.match(page, /Agreement pricing/);
+  assert.match(page, /additional_charges/);
+  assert.match(page, /formatPaise\(Number\(charge\.amount_paise\)\)/);
+  assert.match(page, /minimumFractionDigits: 2, maximumFractionDigits: 2/);
+  assert.match(page, /!paidActive \|\| renewalWindowOpen/);
+  assert.match(supabaseApi, /body: \{ hostelId, requestKey \}/);
+});
+
+test('pending order resumes from its stored snapshot without catalog inputs', () => {
+  assert.match(page, /latestPayment\?\.status === 'pending' \? latestPayment\.pricing_snapshot : null/);
+  assert.match(page, /latestPayment\?\.status === 'pending' \|\| !paidActive \|\| renewalWindowOpen/);
+  assert.doesNotMatch(page, /planId|selectedPlan|matched_plan/);
+});
+
+test('Cashfree creation calls the planless reservation RPC and trusts its amount snapshot', () => {
+  assert.match(createPayment, /reserve_subscription_cashfree_order_priced[\s\S]*p_hostel_id: body\.hostelId,[\s\S]*p_request_key: body\.requestKey/);
+  assert.doesNotMatch(createPayment, /planId|p_plan_id/);
+  assert.match(createPayment, /order_amount: order\.amount_inr/);
+  assert.match(createPayment, /agreement_revision_id: string \| null/);
+  assert.match(createPayment, /pricing_snapshot: Record<string, unknown>/);
+});
+
+test('admin agreement editor uses actual bed rows and saves immutable revision terms', () => {
+  assert.match(adminApi, /action === 'subscription_agreement_save'[\s\S]*admin_save_hostel_subscription_agreement/);
+  assert.match(adminApi, /inventory_beds: inventoryResult\.count \|\| 0/);
+  assert.match(adminApi, /agreement_revisions: agreementRevisions/);
+  assert.match(adminPage, /const agreementBeds = Number\(data\?\.inventory_beds \|\| 0\)/);
+  assert.match(adminPage, /configured_beds: agreementBeds/);
+  assert.match(adminPage, /callAdmin\('subscription_agreement_save', \{ hostelId: hostel\.id, payload \}\)/);
+  assert.match(adminPage, /price_per_bed_paise: perBedPaise/);
+  assert.match(adminPage, /trial_days: trialDays/);
+  assert.match(adminPage, /additional_charges: previewCharges/);
+  assert.match(adminPage, /agreementRevisions\.map/);
+  assert.match(adminPage, /Pricing preview/);
+});
+
+test('active backend no longer reads shared catalog pricing', () => {
+  assert.doesNotMatch(adminApi, /subscription_plans|subscription_plan_prices|subscription_discounts|hostel_subscription_price_overrides|plan_id/);
+  assert.doesNotMatch(supabaseApi, /HostelSubscriptionSelection|planId|getHostelSubscriptionPricing/);
+});

@@ -3,15 +3,22 @@
 -- Sample seed data for Hostelrr
 -- Use only in development/staging — never in production
 --
--- IMPORTANT: Replace the auth.users UUID below with a real auth user ID
--- before running. You can find yours in Supabase → Authentication → Users.
+-- A local-only placeholder auth user is created below. It has no password and
+-- cannot be used to sign in; replace its UUID if you customize this seed.
 -- =============================================================================
 
 -- ---------------------------------------------------------------------------
--- Step 1: Simulate a user (the auth trigger creates this automatically on signup,
--- but we seed it here for testing without going through Auth).
--- Replace '00000000-0000-0000-0000-000000000001' with your actual auth UID.
+-- Step 1: Create a local placeholder auth user. The profile trigger below
+-- creates public.users automatically, satisfying its auth.users foreign key.
 -- ---------------------------------------------------------------------------
+INSERT INTO auth.users (id, email, raw_user_meta_data)
+VALUES (
+  '00000000-0000-0000-0000-000000000001',
+  'aryan@hostelrr.in',
+  '{"name":"Aryan Mehta","phone":"+91 9876543210"}'::jsonb
+)
+ON CONFLICT (id) DO NOTHING;
+
 INSERT INTO public.users (id, name, phone, email)
 VALUES (
   '00000000-0000-0000-0000-000000000001',

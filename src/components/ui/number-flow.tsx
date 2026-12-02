@@ -17,18 +17,9 @@ export function CurrencyNumberFlow({
   const frameRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (frameRef.current !== undefined) {
-      cancelAnimationFrame(frameRef.current);
-    }
-
-    frameRef.current = requestAnimationFrame(() => {
-      setDisplayValue(value);
-    });
-
+    frameRef.current = requestAnimationFrame(() => setDisplayValue(value));
     return () => {
-      if (frameRef.current !== undefined) {
-        cancelAnimationFrame(frameRef.current);
-      }
+      if (frameRef.current !== undefined) cancelAnimationFrame(frameRef.current);
     };
   }, [value]);
 
@@ -42,7 +33,10 @@ export function CurrencyNumberFlow({
       animated
       respectMotionPreference={false}
       plugins={[continuous]}
-      className={className}
+      transformTiming={{ duration: 450, easing: 'ease-out' }}
+      spinTiming={{ duration: 500, easing: 'ease-out' }}
+      opacityTiming={{ duration: 220, easing: 'ease-out' }}
+      className={`${className || ''} tabular-nums`}
     />
   );
 }

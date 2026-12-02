@@ -6,6 +6,7 @@ import {
 import { toast } from 'sonner';
 import { FLAGS } from '../core/env';
 import { compareBedLabels, getResidentPaymentStateForDate, getResidentDueDisplayAmount, getRoomBaseRent, getTodayIST } from '../lib/utils';
+import { unregisterAndroidPushDevice } from '../lib/nativePush';
 
 export type PaymentsFilterType = 'All' | 'Paid' | 'Unpaid' | 'Pending' | 'Late' | 'Partially Paid';
 
@@ -45,12 +46,12 @@ interface AppContextType {
   setGlobalSelectedResidentId: (id: string | null) => void;
   globalSelectedRoomId: string | null;
   setGlobalSelectedRoomId: (id: string | null) => void;
-  addRoom: (floorId: string, roomData: { number: string; numBeds: number; baseRent?: string; layoutId?: string }) => void;
-  editRoomBeds: (floorId: string, roomId: string, numBeds: number, layoutId?: string) => void;
-  updateRoomSetup: (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => void;
+  addRoom: (floorId: string, roomData: { number: string; numBeds: number; baseRent?: string; layoutId?: string }) => Promise<boolean>;
+  editRoomBeds: (floorId: string, roomId: string, numBeds: number, layoutId?: string) => Promise<boolean>;
+  updateRoomSetup: (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => Promise<boolean>;
   moveBeds: (sourceRoomId: string, targetRoomId: string, bedIdsToMove: string[]) => Promise<void>;
   deleteRoom: (floorId: string, roomId: string) => void;
-  copyFloorLayout: (sourceFloorId: string, targetFloorId: string) => void;
+  copyFloorLayout: (sourceFloorId: string, targetFloorId: string) => Promise<boolean>;
   isOnboardingComplete: boolean;
   completeOnboarding: (data: any) => void;
   isDemoMode: boolean;
@@ -142,6 +143,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return raw ? JSON.parse(raw) : null;
     } catch { return null; }
   });
+
+  const getConfiguredBedCount = () => floors.reduce((count, floor) => count + floor.rooms.reduce((roomCount, room) => roomCount + room.beds.length, 0), 0);
+  const exceedsBedCapacity = (nextBedCount: number) => {
+    const configuredLimit = hostelProfile?.total_beds;
+    if (configuredLimit === undefined || configuredLimit === null || configuredLimit === '') return false;
+    const bedLimit = Number(configuredLimit);
+    if (!Number.isFinite(bedLimit) || nextBedCount <= bedLimit) return false;
+    toast.error(`Your configured capacity is ${bedLimit} beds. Contact support to request more beds.`);
+    openSupportModal();
+    return true;
+  };
+  const handleBedCapacityError = (error: any, fallbackMessage: string) => {
+    if (String(error?.message || '').includes('BED_CAPACITY_EXCEEDED')) {
+      toast.error(String(error.message).replace(/^BED_CAPACITY_EXCEEDED:\s*/, ''));
+      openSupportModal();
+      return;
+    }
+    toast.error(fallbackMessage);
+  };
 
   const [dashboardStats, setDashboardStats] = React.useState<Record<string, any> | null>(null);
   const [subscriptionOverview, setSubscriptionOverview] = React.useState<any | null>(null);
@@ -260,7 +280,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Publish session immediately so route guards can see auth state
-        // before the slower server verification and data load finish.
+        // before the slower server verification and data load finish. Keep
+        // protected routes behind their loading state until the account's
+        // hostel profile has been resolved, or AuthGuard can briefly send
+        // returning owners through onboarding using the previous signed-out
+        // onboarding state.
+        setIsDataLoading(true);
         setSession(currentSession);
         setAuthLoading(false);
 
@@ -268,6 +293,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // Verify with the server to handle deleted users
           const { data: { user }, error } = await supabase.auth.getUser();
           if (error || !user) {
+            try {
+              await unregisterAndroidPushDevice();
+            } catch (pushError) {
+              console.warn('Could not unregister push device before auth reset:', pushError);
+            }
             try {
               await supabase.auth.signOut();
             } catch (e) {
@@ -765,19 +795,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncStateWithDb();
   };
 
-  const addRoom = (floorId: string, roomData: { number: string; numBeds: number; baseRent?: string; layoutId?: string }) => {
-    import('../lib/supabaseAPI').then(async ({ addRoomDb }) => {
-      try {
-        await addRoomDb(hostelProfile?.id, floorId, roomData);
-        toast.success(`Room ${roomData.number} created`);
-        await syncStateWithDb();
-      } catch (e) {
-        console.error(e);
-        toast.error('Failed to create room');
-      }
-    });
+  const addRoom = async (floorId: string, roomData: { number: string; numBeds: number; baseRent?: string; layoutId?: string }) => {
+    if (exceedsBedCapacity(getConfiguredBedCount() + roomData.numBeds)) return false;
+    try {
+      const { addRoomDb } = await import('../lib/supabaseAPI');
+      await addRoomDb(hostelProfile?.id, floorId, roomData);
+      toast.success(`Room ${roomData.number} created`);
+      await syncStateWithDb();
+      return true;
+    } catch (e) {
+      console.error(e);
+      handleBedCapacityError(e, 'Failed to create room');
+      return false;
+    }
   };
-  const updateRoomSetup = (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => {
+  const updateRoomSetup = async (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => {
+    const currentRoom = floors.flatMap(floor => floor.rooms).find(room => room.id === roomId);
+    if (currentRoom && exceedsBedCapacity(getConfiguredBedCount() + Math.max(0, numBeds - currentRoom.beds.length))) return false;
     // Optimistic Update
     setFloors(prev => prev.map(f => {
       if (f.id === floorId) {
@@ -813,8 +847,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return f;
     }));
 
-    import('../supabaseClient').then(async ({ supabase }) => {
-      try {
+    try {
+        const { supabase } = await import('../supabaseClient');
         const { data: currentBeds, error: bedErr } = await supabase.from('beds').select('id').eq('room_id', roomId);
         if (bedErr) console.error('updateRoomSetup: bed fetch error', bedErr);
         const currentCount = currentBeds ? currentBeds.length : 0;
@@ -824,15 +858,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await updateRoomSetupDb(roomId, { number: newNumber, baseRent: baseRent || 0, layoutId: layoutId || null }, { bedsToAdd: toAdd, bedsToRemove: toRemove });
         toast.success('Room configuration saved');
         await syncStateWithDb();
-      } catch (e) {
+        return true;
+    } catch (e) {
         console.error('Error in updateRoomSetup:', e);
-        toast.error('Failed to save room setup');
+        handleBedCapacityError(e, 'Failed to save room setup');
         await syncStateWithDb(); // Revert on failure
-      }
-    });
+        return false;
+    }
   };
 
-  const editRoomBeds = (floorId: string, roomId: string, numBeds: number, layoutId?: string) => {
+  const editRoomBeds = async (floorId: string, roomId: string, numBeds: number, layoutId?: string) => {
+    const currentRoom = floors.flatMap(floor => floor.rooms).find(room => room.id === roomId);
+    if (currentRoom && exceedsBedCapacity(getConfiguredBedCount() + Math.max(0, numBeds - currentRoom.beds.length))) return false;
     // Optimistic Update
     setFloors(prev => prev.map(f => {
       if (f.id === floorId) {
@@ -862,8 +899,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return f;
     }));
 
-    import('../supabaseClient').then(async ({ supabase }) => {
-      try {
+    try {
+        const { supabase } = await import('../supabaseClient');
         const { data: currentBeds } = await supabase.from('beds').select('id').eq('room_id', roomId);
         const currentCount = currentBeds ? currentBeds.length : 0;
         const toAdd = Math.max(0, numBeds - currentCount);
@@ -872,12 +909,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await updateRoomSetupDb(roomId, { layoutId }, { bedsToAdd: toAdd, bedsToRemove: toRemove });
         toast.success('Room layout updated');
         await syncStateWithDb();
-      } catch (e) {
+        return true;
+    } catch (e) {
         console.error(e);
-        toast.error('Failed to update beds');
+        handleBedCapacityError(e, 'Failed to update beds');
         await syncStateWithDb(); // Revert on failure
-      }
-    });
+        return false;
+    }
   };
 
   const toggleDemoMode = (enabled: boolean) => {
@@ -936,17 +974,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncStateWithDb();
   };
 
-  const copyFloorLayout = (sourceFloorId: string, targetFloorId: string) => {
-    import('../lib/supabaseAPI').then(async ({ copyFloorLayoutDb }) => {
-      try {
+  const copyFloorLayout = async (sourceFloorId: string, targetFloorId: string) => {
+    const sourceFloor = floors.find(floor => floor.id === sourceFloorId);
+    const targetFloor = floors.find(floor => floor.id === targetFloorId);
+    const copiedBedCount = sourceFloor?.rooms.reduce((count, room) => count + room.beds.length, 0) || 0;
+    const replacedBedCount = targetFloor?.rooms.reduce((count, room) => count + room.beds.length, 0) || 0;
+    if (exceedsBedCapacity(getConfiguredBedCount() - replacedBedCount + copiedBedCount)) return false;
+    try {
+        const { copyFloorLayoutDb } = await import('../lib/supabaseAPI');
         await copyFloorLayoutDb(sourceFloorId, targetFloorId);
         toast.success('Floor layout copied successfully');
         await syncStateWithDb();
-      } catch (e) {
+        return true;
+    } catch (e) {
         console.error(e);
-        toast.error('Failed to copy layout');
-      }
-    });
+        handleBedCapacityError(e, 'Failed to copy layout');
+        return false;
+    }
   };
 
   return (

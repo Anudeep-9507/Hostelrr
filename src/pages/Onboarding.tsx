@@ -133,7 +133,7 @@ export default function Onboarding() {
 
   const handleBackToSignIn = async () => {
     await supabase.auth.signOut();
-    navigate(ROUTES.signin.path, { replace: true });
+    navigate(ROUTES.login.path, { replace: true });
   };
 
   const renderProgress = () => {

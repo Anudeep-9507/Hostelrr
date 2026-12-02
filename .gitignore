@@ -7,3 +7,6 @@ coverage/
 *.log
 .env*
 !.env.example
+.agents/skills/cashfree-skills/
+supabase/.temp/
+supabase/.branches/

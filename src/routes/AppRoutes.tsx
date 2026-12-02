@@ -11,9 +11,15 @@ import JoinForm from '../pages/JoinForm';
 import AdminLogin from '../pages/AdminLogin';
 import AdminGuard from './AdminGuard';
 import AdminLayout from '../layouts/AdminLayout';
+import AdminSubscriptionDetail from '../pages/AdminSubscriptionDetail';
 import { AdminOverview, AdminUsers, AdminOwnerDetail, AdminHostels, AdminHostelDetail, AdminSubscriptionsPage, AdminPayments, AdminRentPayments, AdminSystem, AdminAudit, AdminAdmins, AdminSettings, AdminDemoRequests } from '../pages/AdminConsole';
 import LandingPage from '../pages/LandingPage';
 import { useApp } from '../context/AppContext';
+import { useEffect } from 'react';
+import { isNativeApplication, OWNER_APP_URL } from '../lib/appUrls';
+import { openExternalUrl } from '../lib/openExternalUrl';
+import NativeAppLifecycle from '../components/NativeAppLifecycle';
+import NativePushEvents from '../components/NativePushEvents';
 
 const APP_HOST = 'app.hostelrr.in';
 const MARKETING_HOSTS = new Set(['hostelrr.in', 'www.hostelrr.in']);
@@ -25,7 +31,7 @@ const APP_PATHS = new Set([
 ]);
 
 function NotFound() {
-  return <main className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center"><h1 className="text-3xl font-bold">Page not found</h1><p className="text-slate-600">The page you requested doesn’t exist.</p><a className="font-semibold text-blue-600" href="/">Return home</a></main>;
+  return <main className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 pb-[env(safe-area-inset-bottom)] text-center"><h1 className="text-3xl font-bold">Page not found</h1><p className="text-slate-600">The page you requested doesn’t exist.</p><a className="inline-flex min-h-11 items-center font-semibold text-blue-600" href="/">Return home</a></main>;
 }
 
 function AppRootRedirect() {
@@ -35,10 +41,28 @@ function AppRootRedirect() {
   return <Navigate to={session ? ROUTES.dashboard.path : '/login'} replace />;
 }
 
+function NativeJoinRedirect({ pathname, search, hash }: { pathname: string; search: string; hash: string }) {
+  useEffect(() => {
+    void openExternalUrl(`${OWNER_APP_URL}${pathname}${search}${hash}`);
+  }, [pathname, search, hash]);
+  return null;
+}
+
 function HostRoutes() {
   const location = useLocation();
   const hostname = window.location.hostname.toLowerCase();
   const pathname = location.pathname;
+
+  if (isNativeApplication()) {
+    if (pathname === '/') return <AppRootRedirect />;
+    if (pathname === '/signin') return <Navigate to={ROUTES.login.path} replace />;
+    if (pathname === ROUTES.login.path) return <SignIn />;
+    if (pathname === '/signup') return <SignUp />;
+    if (pathname === '/join' || pathname.startsWith('/join/')) {
+      return <NativeJoinRedirect pathname={pathname} search={location.search} hash={location.hash} />;
+    }
+    return <AppRouteTree />;
+  }
 
   if (MARKETING_HOSTS.has(hostname)) {
     const isAppRoute = APP_PATHS.has(pathname) || pathname.startsWith('/admin/') || pathname.startsWith('/join/');
@@ -53,8 +77,8 @@ function HostRoutes() {
 
   if (hostname === APP_HOST) {
     if (pathname === '/') return <AppRootRedirect />;
-    if (pathname === '/login') return <SignIn />;
-    if (pathname === '/signin') return <SignIn />;
+    if (pathname === '/signin') return <Navigate to={ROUTES.login.path} replace />;
+    if (pathname === ROUTES.login.path) return <SignIn />;
   }
 
   return <AppRouteTree />;
@@ -63,7 +87,8 @@ function HostRoutes() {
 function AppRouteTree() {
   return <Routes>
     <Route path={ROUTES.home.path} element={<RootRedirect />} />
-    <Route path={ROUTES.signin.path} element={<SignIn />} />
+    <Route path={ROUTES.login.path} element={<SignIn />} />
+    <Route path="/signin" element={<Navigate to={ROUTES.login.path} replace />} />
     <Route path={ROUTES.signup.path} element={<SignUp />} />
     <Route path={`${ROUTES.join.path}/:slug`} element={<JoinForm />} />
     <Route path="/admin/login" element={<AdminLogin />} />
@@ -76,6 +101,7 @@ function AppRouteTree() {
         <Route path="demo-requests" element={<AdminDemoRequests />} />
         <Route path="hostels/:id" element={<AdminHostelDetail />} />
         <Route path="subscriptions" element={<AdminSubscriptionsPage />} />
+        <Route path="subscriptions/:hostelId" element={<AdminSubscriptionDetail />} />
         <Route path="payments" element={<><AdminPayments /><AdminRentPayments /></>} />
         <Route path="system" element={<AdminSystem />} />
         <Route path="audit-logs" element={<AdminAudit />} />
@@ -92,6 +118,8 @@ export default function AppRoutes() {
   return (
     <>
       <ScrollToTop />
+      <NativeAppLifecycle />
+      <NativePushEvents />
       <HostRoutes />
     </>
   );

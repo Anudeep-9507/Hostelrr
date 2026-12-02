@@ -14,16 +14,14 @@ BEGIN
     RAISE EXCEPTION 'Every hostel must have a subscription row';
   END IF;
 
-  IF EXISTS (
-    SELECT 1 FROM public.hostel_subscriptions
-    WHERE abs(extract(epoch FROM (trial_ends_at - trial_started_at)) - 1209600) > 0.001
-  ) THEN
-    RAISE EXCEPTION 'Every initial trial must last exactly 14 days';
+  v_definition := lower(pg_get_functiondef('public.start_hostel_subscription_trial()'::regprocedure));
+  IF position('default_trial_days' IN v_definition)=0 OR position('onconflict(hostel_id)donothing' IN regexp_replace(v_definition,'\s+','','g'))=0 THEN
+    RAISE EXCEPTION 'New-hostel trial initialization must use the configured default without resetting existing trials';
   END IF;
 
   FOREACH v_table IN ARRAY ARRAY[
     'subscription_plans', 'hostel_subscriptions', 'subscription_payment_submissions',
-    'subscription_platform_settings', 'subscription_admin_audit'
+    'subscription_platform_settings', 'subscription_admin_audit', 'subscription_cashfree_orders'
   ] LOOP
     IF NOT EXISTS (
       SELECT 1 FROM pg_class c
@@ -41,6 +39,19 @@ BEGIN
 
   IF has_function_privilege('anon', 'public.admin_list_subscription_payments()', 'execute') THEN
     RAISE EXCEPTION 'Anonymous users must not execute subscription admin RPCs';
+  END IF;
+  IF to_regprocedure('public.submit_subscription_payment(uuid,text,date)') IS NOT NULL
+    OR NOT has_function_privilege('authenticated', 'public.admin_review_subscription_payment(uuid,boolean,text)', 'execute')
+    OR to_regclass('public.subscription_payment_submissions') IS NULL THEN
+    RAISE EXCEPTION 'Legacy owner submission must be retired while UPI history and admin review remain available';
+  END IF;
+  IF NOT has_function_privilege('service_role', 'public.confirm_subscription_cashfree_payment(uuid,text,text,numeric,text)', 'execute')
+    OR has_function_privilege('authenticated', 'public.confirm_subscription_cashfree_payment(uuid,text,text,numeric,text)', 'execute') THEN
+    RAISE EXCEPTION 'Cashfree confirmation RPC must be service-role only';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.subscription_cashfree_orders', 'select')
+    OR has_table_privilege('anon', 'public.subscription_cashfree_orders', 'select') THEN
+    RAISE EXCEPTION 'Cashfree payment records must not be directly readable by client roles';
   END IF;
   IF public.is_platform_admin() THEN
     RAISE EXCEPTION 'Unauthenticated database context must not be a platform admin';

@@ -13,6 +13,9 @@ import EmptyState from '../components/EmptyState';
 import { PrivatePhoto } from '../components/PrivatePhoto';
 import useAsyncAction from '../hooks/useAsyncAction';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
+import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { reserveExternalWindow } from '../lib/openExternalUrl';
+import { openExternalUrl } from '../lib/openExternalUrl';
 import { CurrencyNumberFlow } from '../components/ui/number-flow';
 import ResidentAvatar from '../components/ResidentAvatar';
 
@@ -132,9 +135,13 @@ export default function Payments() {
     }
   }, [residentToMarkPaid]);
 
-  const handleSendReminder = (resident: Resident) => {
+  const handleSendReminder = async (resident: Resident) => {
     if (!resident.phone) {
       toast.error('Resident phone number not available');
+      return;
+    }
+    if (!getWhatsAppUrl(resident.phone, '')) {
+      toast.error('Invalid phone number');
       return;
     }
     
@@ -143,17 +150,28 @@ export default function Payments() {
     const rentAmount = getResidentDueDisplayAmount(resident, floors);
     const dueDateDisplay = resident.dueDate ? getDayAndMonth(resident.dueDate) : 'Today';
 
-    const message = buildRentReminderMessage(hostelProfile?.reminderTemplate, { name: resident.name, amount: rentAmount, room: roomNum, dueDate: dueDateDisplay, hostelName });
+    if (hostelProfile?.upiPaymentLinksEnabled && resident.paymentStatus === 'paid') {
+      toast.info('No rent payment is due for this resident.');
+      return;
+    }
+    let message = buildRentReminderMessage(hostelProfile?.reminderTemplate, { name: resident.name, amount: rentAmount, room: roomNum, dueDate: dueDateDisplay, hostelName });
+    const pendingWindow = hostelProfile?.upiPaymentLinksEnabled ? reserveExternalWindow() : null;
+    if (hostelProfile?.upiPaymentLinksEnabled) {
+      try {
+        message = await appendOptionalRentPaymentLink(message, { enabled: true, hostelId: hostelProfile.id, residentId: resident.id });
+      } catch (error) {
+        console.error('Could not add rent payment link:', error);
+        pendingWindow?.close();
+        toast.error('Could not prepare UPI payment link. Reminder was not opened.');
+        return;
+      }
+    }
     const waUrl = getWhatsAppUrl(resident.phone, message);
     if (!waUrl) {
       toast.error('Invalid phone number');
       return;
     }
-    const whatsappTab = window.open(waUrl, '_blank');
-    if (!whatsappTab) {
-      toast.error('Your browser blocked the WhatsApp tab. Allow pop-ups for Hostelrr and try again.');
-      return;
-    }
+    void openExternalUrl(waUrl, true, pendingWindow).catch(() => toast.error('Could not open WhatsApp.'));
     toast.success(`Opening WhatsApp for ${resident.name}`);
   };
 
@@ -453,7 +471,7 @@ export default function Payments() {
 
       {!showHistory && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6">
-          <div onClick={() => setFilter('Unpaid')} className="bg-orange-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-orange-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer hover:shadow-md transition-all">
+          <div onClick={() => setFilter('Unpaid')} className="bg-orange-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-orange-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
             <div className="flex justify-between items-start mb-2">
               <span className="text-gray-500 font-medium text-[11px] sm:text-sm">All Pending Payments</span>
               <div className="p-2 rounded-lg bg-white text-orange-600 shadow-sm"><AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" /></div>
@@ -461,7 +479,7 @@ export default function Payments() {
             <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900"><CurrencyNumberFlow value={totalDueAmount} /></h3>
           </div>
 
-          <div onClick={() => setFilter('Paid')} className="bg-green-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-green-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer hover:shadow-md transition-all">
+          <div onClick={() => setFilter('Paid')} className="bg-green-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-green-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
                 <div className="flex justify-between items-start mb-2">
               <div>
                 <span className="text-gray-500 font-medium text-[11px] sm:text-sm">This Month's Rent</span>
@@ -487,7 +505,7 @@ export default function Payments() {
             <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900"><CurrencyNumberFlow value={thisMonthRevenue} /></h3>
           </div>
 
-          <div onClick={() => setFilter('Pending')} className="bg-blue-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-blue-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer hover:shadow-md transition-all">
+          <div onClick={() => setFilter('Pending')} className="bg-blue-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-blue-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
             <div className="flex justify-between items-start mb-2">
               <span className="text-gray-500 font-medium text-[11px] sm:text-sm">Due Today</span>
               <div className="p-2 rounded-lg bg-white text-blue-600 shadow-sm"><Clock className="w-4 h-4 sm:w-5 sm:h-5" /></div>
@@ -495,7 +513,7 @@ export default function Payments() {
             <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900">{dueTodayCount}</h3>
           </div>
 
-          <div onClick={() => setFilter('Late')} className="bg-red-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-red-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer hover:shadow-md transition-all">
+          <div onClick={() => setFilter('Late')} className="bg-red-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-red-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
             <div className="flex justify-between items-start mb-2">
               <span className="text-gray-500 font-medium text-[11px] sm:text-sm">Late Payments</span>
               <div className="p-2 rounded-lg bg-white text-red-600 shadow-sm"><AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" /></div>
@@ -522,13 +540,15 @@ export default function Payments() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             onClick={() => setIsRevenueInfoModalOpen(false)}
             className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-gray-100"
             >
@@ -809,23 +829,38 @@ export default function Payments() {
                     {filteredResidents.map((r, index) => {
                       const { roomName: roomNum, bedName: bedLetter } = getNamesFromIds(floors, r.roomId, r.bedId);
                       const rentAmount = getResidentDueDisplayAmount(r, floors);
+                      const isExpanded = expandedId === r.id;
                       return (
                         <div key={r.id} className={cn("p-4", index % 2 === 0 ? "bg-white" : "bg-slate-100")}>
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex min-w-0 items-center gap-3">
-                              <ResidentAvatar resident={r} floors={floors} className="h-11 w-11" dotClassName="h-3 w-3" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-bold text-slate-900">{r.name}</p>
-                                <p className="text-xs font-medium text-slate-500">Room {roomNum} · Bed {bedLetter}</p>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { setGlobalSelectedResidentId(r.id); navigate(ROUTES.residents.path); }}
+                                className="shrink-0 rounded-[14px] transition-transform active:scale-[0.97]"
+                                aria-label={`View ${r.name}`}
+                              >
+                                <ResidentAvatar resident={r} floors={floors} className="h-11 w-11" dotClassName="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                onClick={() => setExpandedId(isExpanded ? null : r.id)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg py-1 text-left"
+                              >
+                                <span className="min-w-0">
+                                  <span className="block truncate text-sm font-bold text-slate-900">{r.name}</span>
+                                  <span className="block text-xs font-medium text-slate-500">Room {roomNum} · Bed {bedLetter}</span>
+                                </span>
+                              </button>
                             </div>
                             {getStatusPill(r)}
                           </div>
                           <div className="mt-4 flex items-center justify-between gap-3">
-                            <div>
+                            <button type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : r.id)} className="min-w-0 rounded-lg text-left">
                               <p className="text-base font-black tabular-nums text-slate-900">₹{rentAmount.toLocaleString('en-IN')}</p>
                               <p className="text-xs text-slate-500">Due {formatDate(r.dueDate || getTodayIST())}</p>
-                            </div>
+                            </button>
                             {r.paymentStatus !== 'paid' && (
                               <div className="flex gap-2">
                                 <button onClick={() => handleSendReminder(r)} className="h-9 rounded-full bg-[#28a745] px-3 text-xs font-bold text-white hover:bg-[#218838]"><WhatsAppIcon className="mr-1 inline h-3.5 w-3.5" />Remind</button>
@@ -833,6 +868,30 @@ export default function Payments() {
                               </div>
                             )}
                           </div>
+                          <AnimatePresence initial={false}>
+                            {isExpanded && (
+                              <motion.div
+                                initial={{ opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.18, ease: 'easeOut' }}
+                                className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                              >
+                                <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Recent history</div>
+                                {getMockHistory(r).length === 0 ? (
+                                  <p className="px-3 py-5 text-center text-sm text-slate-500">No payment history yet</p>
+                                ) : getMockHistory(r).map((item) => (
+                                  <div key={item.id} className={cn('flex items-center justify-between gap-3 border-l-4 px-3 py-3', item.status === 'partial' ? 'border-l-purple-500 bg-purple-50' : 'border-l-transparent')}>
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', item.status === 'partial' ? 'bg-purple-100 text-purple-600' : 'bg-emerald-50 text-emerald-600')}><Check className="h-4 w-4" /></div>
+                                      <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{item.title || 'Rent Payment'}</p><p className="text-xs text-slate-500">Paid on {getTransactionDateForDisplay(item.date)}</p></div>
+                                    </div>
+                                    <div className="shrink-0 text-right"><p className="text-sm font-black tabular-nums text-slate-900">₹{item.amount.toLocaleString('en-IN')}</p><p className={cn('text-xs font-bold capitalize', item.status === 'partial' ? 'text-purple-600' : 'text-emerald-600')}>{item.status}</p></div>
+                                  </div>
+                                ))}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
                       );
                     })}
@@ -920,17 +979,21 @@ export default function Payments() {
 
                 <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-end">
                   {historyTimeFilter === 'Monthly' && (
-                    <div className="relative">
+                    <div className="flex w-full items-center justify-between gap-3 lg:w-auto lg:justify-start">
+                      <label htmlFor="payment-history-month" className="text-sm font-semibold text-gray-600 lg:hidden">Month</label>
+                      <div className="relative min-w-0 flex-1 lg:flex-none">
                       <Calendar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                       <select
+                        id="payment-history-month"
                         value={selectedHistoryMonth}
                         onChange={(e) => setSelectedHistoryMonth(e.target.value)}
-                        className="appearance-none h-11 min-w-[170px] rounded-xl border border-gray-200 bg-white pl-9 pr-9 text-sm font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+                        className="h-11 w-full appearance-none rounded-xl border border-gray-200 bg-white pl-9 pr-9 text-sm font-semibold text-gray-800 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 lg:min-w-[170px]"
                       >
                         {historyMonthOptions.map(option => (
                           <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
                       </select>
+                      </div>
                     </div>
                   )}
 
@@ -1099,12 +1162,14 @@ export default function Payments() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-gray-900/40 backdrop-blur-sm"
           >
             <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               className="bg-white rounded-t-3xl sm:rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto flex flex-col relative"
             >
               <button 
@@ -1216,12 +1281,14 @@ export default function Payments() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-gray-900/40 backdrop-blur-sm"
           >
             <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               className="bg-white rounded-t-3xl sm:rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto flex flex-col relative"
             >
               <button 

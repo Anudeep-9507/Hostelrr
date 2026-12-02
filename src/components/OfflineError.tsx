@@ -1,19 +1,43 @@
 import { useEffect, useState } from 'react';
 import { WifiOff } from 'lucide-react';
+import { Network } from '@capacitor/network';
+import { isNativeApplication, OWNER_APP_URL } from '../lib/appUrls';
 
 export default function OfflineError() {
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
 
   useEffect(() => {
     const goOffline = () => setIsOffline(true);
-    const goOnline = () => setIsOffline(false);
+    const checkInternet = async () => {
+      if (!navigator.onLine) { setIsOffline(true); return; }
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 5000);
+      try {
+        await fetch(OWNER_APP_URL, { mode: 'no-cors', cache: 'no-store', signal: controller.signal });
+        setIsOffline(false);
+      } catch {
+        setIsOffline(true);
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    };
+    const goOnline = () => { void checkInternet(); };
 
     window.addEventListener('offline', goOffline);
     window.addEventListener('online', goOnline);
 
+    let removeNativeListener: (() => void) | undefined;
+    if (isNativeApplication()) {
+      void Network.getStatus().then(({ connected }) => connected ? checkInternet() : setIsOffline(true));
+      void Network.addListener('networkStatusChange', ({ connected }) => connected ? checkInternet() : setIsOffline(true))
+        .then((listener) => { removeNativeListener = () => { void listener.remove(); }; });
+    }
+    void checkInternet();
+
     return () => {
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('online', goOnline);
+      removeNativeListener?.();
     };
   }, []);
 

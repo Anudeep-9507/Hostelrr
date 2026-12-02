@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { getJoinRequestPhotoUrl } from '../lib/supabaseAPI';
 import { addDaysToDateOnly, formatDate, getTodayIST } from '../lib/utils';
+import { openExternalUrl } from '../lib/openExternalUrl';
 
 export default function AddResidentModal({
   isOpen,
@@ -326,7 +327,7 @@ export default function AddResidentModal({
                     {resolvedPhotoUrl ? (
                       <div className="mt-2 space-y-2">
                         {resolvedPhotoUrl ? (
-                          <a href={resolvedPhotoUrl} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-xl border border-gray-200 bg-gray-50 hover:border-blue-300 transition-colors">
+                          <a href={resolvedPhotoUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => { event.preventDefault(); void openExternalUrl(resolvedPhotoUrl).catch(() => undefined); }} className="block overflow-hidden rounded-xl border border-gray-200 bg-gray-50 hover:border-blue-300 transition-colors">
                             <img
                               src={resolvedPhotoUrl}
                               alt={`${reAddData.name || 'Resident'} photo`}
@@ -345,7 +346,7 @@ export default function AddResidentModal({
                             </div>
                           </div>
                         )}
-                        <a href={resolvedPhotoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-blue-700 hover:text-blue-800">
+                        <a href={resolvedPhotoUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => { event.preventDefault(); void openExternalUrl(resolvedPhotoUrl).catch(() => undefined); }} className="inline-flex text-sm font-medium text-blue-700 hover:text-blue-800">
                           Open photo
                         </a>
                       </div>

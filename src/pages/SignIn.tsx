@@ -4,6 +4,7 @@ import { ROUTES } from '../routes/routes';
 import { supabase } from '../supabaseClient';
 import { Mail, Lock, Loader2, ArrowRight, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
+import { getPasswordResetRedirectUrl, isNativeApplication } from '../lib/appUrls';
 
 export default function SignIn() {
   const navigate = useNavigate();
@@ -58,7 +59,7 @@ export default function SignIn() {
 
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/`,
+        redirectTo: getPasswordResetRedirectUrl(),
       });
 
       if (error) {
@@ -85,10 +86,10 @@ export default function SignIn() {
 
   return (
     <div className="relative h-dvh overflow-y-auto overscroll-contain bg-gradient-to-br from-slate-50 via-white to-blue-50/70 flex flex-col justify-start py-8 sm:justify-center sm:py-12 sm:px-6 lg:px-8 font-sans">
-      <div className="mx-auto w-full max-w-md px-4 sm:px-0"><button type="button" onClick={() => navigate(ROUTES.home.path)} className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-blue-700"><ArrowLeft size={16}/> Back to Hostelrr</button>
+      <div className="mx-auto w-full max-w-md px-4 sm:px-0">{!isNativeApplication() && <button type="button" onClick={() => navigate(ROUTES.home.path)} className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-blue-700"><ArrowLeft size={16}/> Back to Hostelrr</button>}
         <div className="flex justify-center text-blue-600">
           <img
-            src="https://res.cloudinary.com/dfkfysygf/image/upload/v1795005162/hostelrr_selected_logo_sgnck0.png"
+            src="/hostelrr-logo.png"
             alt="Hostelrr Logo"
             className="w-16 h-16 rounded-2xl object-cover shadow-sm"
           />

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "969729049593",
+    "project_id": "hostelrr-app",
+    "storage_bucket": "hostelrr-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:969729049593:android:36a92d4a7d6adeb8503328",
+        "android_client_info": {
+          "package_name": "in.hostelrr.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD7z35bwAKPy6_Po7TXnyN4rD1r9IBzO0I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

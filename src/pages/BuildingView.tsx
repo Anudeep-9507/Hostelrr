@@ -17,7 +17,10 @@ import ResidentStatusCard from '../components/ResidentStatusCard';
 import { MarkRentPaidModal } from '../components/MarkRentPaidModal';
 import { MarkDepositPaidModal } from '../components/MarkDepositPaidModal';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
+import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { reserveExternalWindow } from '../lib/openExternalUrl';
 import ResidentAvatar from '../components/ResidentAvatar';
+import { openExternalUrl } from '../lib/openExternalUrl';
 
 function getStatusColor(status: Bed['status']) {
   switch (status) {
@@ -89,6 +92,7 @@ export default function BuildingView() {
   const [customSharingValue, setCustomSharingValue] = useState('');
   const [showDeleteRoomConfirmation, setShowDeleteRoomConfirmation] = useState(false);
   const [selectedFloorFilter, setSelectedFloorFilter] = useState<string>('all');
+  const [selectedSharingFilter, setSelectedSharingFilter] = useState<string>('all');
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
   const [isRoomDropdownOpen, setIsRoomDropdownOpen] = useState(false);
   const [isCopyLayoutModalOpen, setIsCopyLayoutModalOpen] = useState(false);
@@ -96,6 +100,9 @@ export default function BuildingView() {
   const [allTemplates, setAllTemplates] = useState<Template[]>([]);
   const [selectedLayoutId, setSelectedLayoutId] = useState<string>('');
   const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(null);
+
+  const sharingOptions = [...new Set(floors.flatMap(floor => floor.rooms.map(room => room.beds.length)).filter(sharing => sharing > 0))]
+    .sort((a, b) => a - b);
 
   const getDefaultLayoutId = (sharing: number) => `default_${sharing}`;
   const isDefaultLayoutId = (layoutId: string | null) => layoutId?.startsWith('default_');
@@ -170,22 +177,18 @@ export default function BuildingView() {
     setResidentToMarkDepositPaid(null);
   });
 
-  const openWhatsAppReminder = (resident: Resident, message: string) => {
+  const openWhatsAppReminder = (resident: Resident, message: string, pendingWindow: Window | null = null) => {
     const waUrl = getWhatsAppUrl(resident.phone, message);
     if (!waUrl) {
       toast.error('Invalid Indian mobile number');
       return;
     }
 
-    const whatsappTab = window.open(waUrl, '_blank');
-    if (!whatsappTab) {
-      toast.error('Your browser blocked the WhatsApp tab. Allow pop-ups for Hostelrr and try again.');
-      return;
-    }
+    void openExternalUrl(waUrl, true, pendingWindow).catch(() => toast.error('Could not open WhatsApp.'));
     toast.success(`Opening WhatsApp for ${resident.name}`);
   };
 
-  const handleSendReminder = (resident: Resident) => {
+  const handleSendReminder = async (resident: Resident) => {
     if (!resident.phone) {
       toast.error('Resident phone number not available');
       return;
@@ -201,15 +204,30 @@ export default function BuildingView() {
     const rentAmount = getResidentDueDisplayAmount(resident, floors);
     const dueDate = resident.dueDate ? formatDate(resident.dueDate) : 'Today';
 
-    const message = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
+    if (hostelProfile?.upiPaymentLinksEnabled && resident.paymentStatus === 'paid') {
+      toast.info('No rent payment is due for this resident.');
+      return;
+    }
+    let message = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
       name: resident.name,
       amount: rentAmount,
       room: roomNum,
       dueDate,
       hostelName,
     });
+    const pendingWindow = hostelProfile?.upiPaymentLinksEnabled ? reserveExternalWindow() : null;
+    if (hostelProfile?.upiPaymentLinksEnabled) {
+      try {
+        message = await appendOptionalRentPaymentLink(message, { enabled: true, hostelId: hostelProfile.id, residentId: resident.id });
+      } catch (error) {
+        console.error('Could not add rent payment link:', error);
+        pendingWindow?.close();
+        toast.error('Could not prepare UPI payment link. Reminder was not opened.');
+        return;
+      }
+    }
 
-    openWhatsAppReminder(resident, message);
+    openWhatsAppReminder(resident, message, pendingWindow);
   };
 
   const handleSendDepositReminder = (resident: Resident) => {
@@ -252,16 +270,16 @@ export default function BuildingView() {
     const layoutIdToSave = isDefaultLayoutId(selectedLayoutId) ? undefined : selectedLayoutId || undefined;
 
     if (isSetupMode && setupRoomId && addRoomFloorId) {
-      await updateRoomSetup(addRoomFloorId, setupRoomId, bedsCount, parseInt(newRoomRent || '0'), newRoomNumber, layoutIdToSave);
-      toast.success(`Room ${newRoomNumber} set up successfully`);
+      if (!await updateRoomSetup(addRoomFloorId, setupRoomId, bedsCount, parseInt(newRoomRent || '0'), newRoomNumber, layoutIdToSave)) return;
     } else if (addRoomFloorId) {
-      await addRoom(addRoomFloorId, {
+      if (!await addRoom(addRoomFloorId, {
         number: newRoomNumber,
         numBeds: bedsCount,
         baseRent: newRoomRent,
         layoutId: layoutIdToSave
-      });
-      toast.success(`Room ${newRoomNumber} added successfully`);
+      })) return;
+    } else {
+      return;
     }
 
     setIsAddRoomModalOpen(false);
@@ -324,8 +342,7 @@ export default function BuildingView() {
       }
     }
 
-    await updateRoomSetup(currentRoomFloorId, currentRoom.id, numBeds, parseInt(editRoomRent || '0'), editRoomNumber, selectedLayoutId);
-    toast.success(`Room updated successfully`);
+    if (!await updateRoomSetup(currentRoomFloorId, currentRoom.id, numBeds, parseInt(editRoomRent || '0'), editRoomNumber, selectedLayoutId)) return;
     setIsEditRoomModalOpen(false);
   });
 
@@ -350,8 +367,7 @@ export default function BuildingView() {
       return;
     }
 
-    await copyFloorLayout(sourceFloorId, targetFloorForCopy);
-    toast.success(`Layout copied from ${floors.find(f => f.id === sourceFloorId)?.name} successfully`);
+    if (!await copyFloorLayout(sourceFloorId, targetFloorForCopy)) return;
     setIsCopyLayoutModalOpen(false);
     setTargetFloorForCopy(null);
   });
@@ -456,8 +472,22 @@ export default function BuildingView() {
                 >
                   <LayoutTemplate className="w-5 h-5" />
                 </button>
+                <span className="hidden text-sm font-medium text-gray-600 md:inline">Bed layout</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Show bed layout"
+                  aria-checked={showBedLayout}
+                  onClick={() => setShowBedLayout(!showBedLayout)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                  title="Show bed layout"
+                >
+                  <span className={cn('relative block h-5 w-8 rounded-full p-0.5 transition-colors', showBedLayout ? 'bg-blue-600' : 'bg-slate-300')}>
+                    <span className={cn('block h-4 w-4 rounded-full bg-white shadow-sm transition-transform', showBedLayout ? 'translate-x-3' : 'translate-x-0')} />
+                  </span>
+                </button>
               </div>
-              <p className="text-sm sm:text-base text-gray-500 whitespace-nowrap">Live status of all floors and rooms.</p>
+              <p className="text-sm sm:text-base text-gray-500 whitespace-nowrap">Live status of all floors and rooms. Beds: {configuredBedsCount} / {hostelProfile?.total_beds ?? '—'}</p>
             </div>
           </div>
 
@@ -501,20 +531,40 @@ export default function BuildingView() {
               </button>
             </div>
 
-            {/* Floor Filter Dropdown */}
-            <div className="relative w-full sm:w-auto">
-              <select
-                value={selectedFloorFilter}
-                onChange={(e) => setSelectedFloorFilter(e.target.value)}
-                className="appearance-none w-full sm:w-48 bg-white border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl px-4 py-2.5 pr-10 text-sm font-medium outline-none transition-all cursor-pointer shadow-sm text-gray-700"
-              >
-                <option value="all">All Floors</option>
-                {floors.map(f => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
-                ))}
-              </select>
-              <div className="absolute inset-y-0 right-0 flex items-center px-3 pointer-events-none text-gray-500">
-                <ChevronDown className="w-4 h-4" />
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              {/* Floor Filter Dropdown */}
+              <div className="relative w-full sm:w-auto">
+                <select
+                  value={selectedFloorFilter}
+                  onChange={(e) => setSelectedFloorFilter(e.target.value)}
+                  className="appearance-none w-full sm:w-48 bg-white border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl px-4 py-2.5 pr-10 text-sm font-medium outline-none transition-all cursor-pointer shadow-sm text-gray-700"
+                >
+                  <option value="all">All Floors</option>
+                  {floors.map(f => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+                <div className="absolute inset-y-0 right-0 flex items-center px-3 pointer-events-none text-gray-500">
+                  <ChevronDown className="w-4 h-4" />
+                </div>
+              </div>
+
+              {/* Room Sharing Filter Dropdown */}
+              <div className="relative w-full sm:w-auto">
+                <select
+                  value={selectedSharingFilter}
+                  onChange={(e) => setSelectedSharingFilter(e.target.value)}
+                  className="appearance-none w-full sm:w-48 bg-white border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl px-4 py-2.5 pr-10 text-sm font-medium outline-none transition-all cursor-pointer shadow-sm text-gray-700"
+                  aria-label="Filter rooms by sharing"
+                >
+                  <option value="all">All Sharing</option>
+                  {sharingOptions.map(sharing => (
+                    <option key={sharing} value={sharing}>{sharing} Sharing</option>
+                  ))}
+                </select>
+                <div className="absolute inset-y-0 right-0 flex items-center px-3 pointer-events-none text-gray-500">
+                  <ChevronDown className="w-4 h-4" />
+                </div>
               </div>
             </div>
           </div>
@@ -537,14 +587,17 @@ export default function BuildingView() {
 
               const renderedFloors = floorsToRender.map((floor) => {
                 const orderedRooms = [...floor.rooms].sort((a, b) => compareRoomNumbers(a.number, b.number));
-                const filteredRooms = filterStatus === 'all'
+                const statusFilteredRooms = filterStatus === 'all'
                   ? orderedRooms
                   : orderedRooms.filter(room => {
                       if (filterStatus === 'vacant' && room.beds.length === 0) return true;
                       return room.beds.some(b => isBedMatch(b.status, filterStatus));
                     });
+                const filteredRooms = selectedSharingFilter === 'all'
+                  ? statusFilteredRooms
+                  : statusFilteredRooms.filter(room => room.beds.length === Number(selectedSharingFilter));
 
-                if (filteredRooms.length === 0 && filterStatus !== 'all') return null;
+                if (filteredRooms.length === 0 && (filterStatus !== 'all' || selectedSharingFilter !== 'all')) return null;
 
                 return (
                   <div key={floor.id} className="bg-white rounded-3xl p-5 md:p-6 border border-gray-200 shadow-sm">
@@ -585,7 +638,7 @@ export default function BuildingView() {
                             className="rounded-2xl border-2 border-dashed border-gray-200 p-5 bg-white transition-all duration-300 hover:-translate-y-1.5 hover:shadow-lg hover:border-blue-200 hover:bg-blue-50/10 group cursor-pointer"
                           >
                             <div className="flex justify-between items-start mb-4">
-                              <h3 className="text-xl font-bold text-blue-600 group-hover:text-blue-700 transition-colors">Room {room.number}</h3>
+                              <h3 className="text-xl font-bold text-blue-600 group-hover:text-blue-700 transition-colors">{room.number}</h3>
                               <span className="text-sm font-medium text-gray-400 group-hover:text-blue-400 transition-colors">0/0 beds</span>
                             </div>
                             <div className="flex flex-wrap gap-2">
@@ -610,7 +663,7 @@ export default function BuildingView() {
                         )}
                       >
                         <div className="flex justify-between items-start mb-4">
-                          <h3 className="text-xl font-extrabold text-slate-950 transition-colors">Room {room.number}</h3>
+                          <h3 className="text-xl font-extrabold text-slate-950 transition-colors">{room.number}</h3>
                           <span className="text-sm font-medium text-gray-500">
                             {room.beds.filter(b => b.status === 'occupied' || b.status === 'payment_due').length}/{room.beds.length} beds
                           </span>
@@ -1017,7 +1070,7 @@ export default function BuildingView() {
                     setEditCustomSharingValue('');
                     setMoveTargetRoomId('');
                     setSelectedBedsToMove([]);
-                    setEditModalTab('move');
+                    setEditModalTab('add');
                     setShowDeleteConfirmation(false);
                     setSelectedLayoutId(currentRoom.layoutId || '');
                     setIsEditRoomModalOpen(true);
@@ -1352,20 +1405,20 @@ export default function BuildingView() {
 
               <div className="flex border-b border-gray-200 px-6 pt-4 gap-6">
                 <button
-                  onClick={() => setEditModalTab('move')}
-                  className={cn("pb-3 text-sm font-medium transition-colors relative", editModalTab === 'move' ? "text-blue-600" : "text-gray-500 hover:text-gray-700")}
-                >
-                  Move Beds
-                  {editModalTab === 'move' && (
-                    <motion.div layoutId="editRoomTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-t-full" />
-                  )}
-                </button>
-                <button
                   onClick={() => setEditModalTab('add')}
                   className={cn("pb-3 text-sm font-medium transition-colors relative", editModalTab === 'add' ? "text-blue-600" : "text-gray-500 hover:text-gray-700")}
                 >
                   Add/Remove Beds
                   {editModalTab === 'add' && (
+                    <motion.div layoutId="editRoomTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-t-full" />
+                  )}
+                </button>
+                <button
+                  onClick={() => setEditModalTab('move')}
+                  className={cn("pb-3 text-sm font-medium transition-colors relative", editModalTab === 'move' ? "text-blue-600" : "text-gray-500 hover:text-gray-700")}
+                >
+                  Move Beds
+                  {editModalTab === 'move' && (
                     <motion.div layoutId="editRoomTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-t-full" />
                   )}
                 </button>

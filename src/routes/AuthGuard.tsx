@@ -36,7 +36,7 @@ export default function AuthGuard() {
 
   // Not authenticated → redirect to sign in
   if (!session) {
-    return <Navigate to={ROUTES.signin.path} replace />;
+    return <Navigate to={ROUTES.login.path} replace />;
   }
 
   // An administrator session is not an owner session and must never enter

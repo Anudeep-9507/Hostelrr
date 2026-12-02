@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getJoinRequestPhotoUrl, getResidentPhotoUrl } from '../lib/supabaseAPI';
+import { openExternalUrl } from '../lib/openExternalUrl';
+import { isNativeApplication } from '../lib/appUrls';
 
 type PhotoKind = 'resident' | 'join-request';
 
@@ -44,8 +46,19 @@ type PrivatePhotoLinkProps = Omit<PrivatePhotoProps, 'className' | 'alt'> & { ch
 
 export function PrivatePhotoLink({ kind, id, photoPath, fallbackSrc, children, className }: PrivatePhotoLinkProps) {
   const openFresh = async (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!photoPath) return;
+    if (!photoPath) {
+      if (fallbackSrc && isNativeApplication()) {
+        event.preventDefault();
+        await openExternalUrl(fallbackSrc).catch(() => undefined);
+      }
+      return;
+    }
     event.preventDefault();
+    if (isNativeApplication()) {
+      const url = await getPhotoUrl(kind, id);
+      if (url) await openExternalUrl(url).catch(() => undefined);
+      return;
+    }
     const tab = window.open('about:blank', '_blank');
     if (!tab) return;
     tab.opener = null;

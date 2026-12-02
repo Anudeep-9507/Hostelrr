@@ -1,5 +1,7 @@
 import { supabase } from '../supabaseClient';
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { isNativeApplication } from './appUrls';
+import { mapSubscriptionExpiryReminder } from './subscriptionReminder';
 import { Floor, Room, Bed, Resident, JoinRequest } from '../data/mock';
 import { addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
 
@@ -179,6 +181,9 @@ export async function deleteResidentPhoto(residentId: string): Promise<void> {
 export async function submitJoinRequestWithPhoto(
   request: Record<string, unknown>, file?: File | null, turnstileToken?: string
 ): Promise<string> {
+  if (isNativeApplication() && file) {
+    throw new Error('Join requests with photos must be submitted on the Hostelrr website.');
+  }
   if (file && !PHOTO_TYPES.has(file.type)) throw new Error('Use a JPEG, PNG, or WebP image.');
   if (file && file.size > MAX_JOIN_PHOTO_SIZE) throw new Error('Photo must be 1 MB or smaller.');
   let intent: { requestId: string; uploadId: string; token: string; url: string } | undefined;
@@ -411,6 +416,8 @@ export async function fetchHostelData(userId: string) {
     ...hostel,
     hostelName: hostel.name,
     reminderTemplate: hostel.reminder_template ?? null,
+    upiPaymentLinksEnabled: hostel.upi_payment_links_enabled === true,
+    upiAccounts: Array.isArray(hostel.upi_accounts) ? hostel.upi_accounts : [],
     ownerName: hostel.owner?.name,
     phone: hostel.phone || hostel.owner?.phone,
     email: hostel.owner?.email,
@@ -573,6 +580,10 @@ export async function fetchHostelData(userId: string) {
 
     let text = a.notes || a.action.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
     const m = a.metadata || {};
+    const subscriptionReminder = a.action === 'subscription_expiry_reminder'
+      ? mapSubscriptionExpiryReminder(m)
+      : null;
+    if (subscriptionReminder) text = subscriptionReminder.message;
     
     const getResident = (rId: string) => {
       const active = mappedResidents.find((r: any) => r.id === rId);
@@ -684,7 +695,8 @@ export async function fetchHostelData(userId: string) {
       entity_type: a.entity_type || null,
       entity_id: a.entity_id || null,
       metadata: a.metadata || null,
-      details,
+      details: subscriptionReminder?.expiryContext ? [subscriptionReminder.expiryContext] : details,
+      subscriptionReminder,
     };
   });
 
@@ -700,6 +712,7 @@ export async function fetchHostelData(userId: string) {
     areaAndCity: jr.area_and_city || '',
     state: jr.state || '',
     country: jr.country || 'India',
+    additionalQuestion: jr.additional_question || '',
     requestDate: (() => {
       const diff = Date.now() - new Date(jr.created_at).getTime();
       const hours = Math.floor(diff / (1000 * 60 * 60));
@@ -709,7 +722,7 @@ export async function fetchHostelData(userId: string) {
       return 'Just now';
     })(),
     status: jr.status as 'pending' | 'approved' | 'rejected',
-    stayDuration: jr.stay_duration_days || null,
+    stayDuration: jr.stay_duration_days ?? null,
     photoPath: jr.photo_path || undefined,
   }));
 
@@ -1089,76 +1102,38 @@ export async function getHostelSubscription(hostelId: string) {
   return data as any;
 }
 
-export async function submitHostelSubscriptionPayment(hostelId: string, paymentReference: string, paidOn: string) {
-  const { data, error } = await supabase.rpc('submit_subscription_payment', {
+export async function quoteHostelSubscriptionPrice(hostelId: string) {
+  const { data, error } = await supabase.rpc('quote_hostel_subscription_price', {
     p_hostel_id: hostelId,
-    p_payment_reference: paymentReference,
-    p_claimed_paid_on: paidOn,
   });
   if (error) throw error;
-  return data as string;
+  return data as any;
+}
+
+export async function createHostelSubscriptionPayment(hostelId: string, requestKey: string) {
+  const { data, error } = await supabase.functions.invoke('create-subscription-payment', { body: { hostelId, requestKey } });
+  if (error instanceof FunctionsHttpError) {
+    const payload = await error.context.clone().json().catch(() => null);
+    if (payload?.code === 'subscription_renewal_not_yet_eligible' && typeof payload.error === 'string') {
+      throw new Error(payload.error);
+    }
+  }
+  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+  return data as { paymentSessionId: string; cashfreeOrderId: string; amountInr: number; currency: string; status: string; pricing?: any };
+}
+
+export async function verifyHostelSubscriptionPayment(cashfreeOrderId: string) {
+  const { data, error } = await supabase.functions.invoke('verify-subscription-payment', { body: { cashfreeOrderId } });
+  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+  return data as { status: string; activated: boolean };
 }
 
 export async function getPlatformAdminStatus() {
   const { data, error } = await supabase.rpc('is_platform_admin');
   if (error) throw error;
   return data === true;
-}
-
-export async function getAdminSubscriptionPlans() {
-  const { data, error } = await supabase.rpc('admin_list_subscription_plans');
-  if (error) throw error;
-  return data || [];
-}
-
-export async function getAdminSubscriptionPayments() {
-  const { data, error } = await supabase.rpc('admin_list_subscription_payments');
-  if (error) throw error;
-  return data || [];
-}
-
-export async function getAdminSubscriptionPaymentSettings() {
-  const { data, error } = await supabase.rpc('admin_get_subscription_payment_settings');
-  if (error) throw error;
-  return data?.[0] || { upi_vpa: '', payee_name: '' };
-}
-
-export async function setAdminSubscriptionPlanActive(planId: string, active: boolean) {
-  const { error } = await supabase.rpc('admin_set_subscription_plan_active', {
-    p_plan_id: planId,
-    p_active: active,
-  });
-  if (error) throw error;
-}
-
-export async function saveAdminSubscriptionPlan(plan: any) {
-  const { data, error } = await supabase.rpc('admin_upsert_subscription_plan', {
-    p_plan_id: plan.id || null,
-    p_name: plan.name,
-    p_min_beds: plan.minBeds,
-    p_max_beds: plan.maxBeds || null,
-    p_amount_inr: plan.amountInr,
-    p_billing_days: plan.billingDays || 30,
-  });
-  if (error) throw error;
-  return data as string;
-}
-
-export async function saveAdminSubscriptionPaymentSettings(upiVpa: string, payeeName: string) {
-  const { error } = await supabase.rpc('admin_set_subscription_payment_settings', {
-    p_upi_vpa: upiVpa,
-    p_payee_name: payeeName,
-  });
-  if (error) throw error;
-}
-
-export async function reviewAdminSubscriptionPayment(submissionId: string, approve: boolean, reason?: string) {
-  const { error } = await supabase.rpc('admin_review_subscription_payment', {
-    p_submission_id: submissionId,
-    p_approve: approve,
-    p_reason: reason || null,
-  });
-  if (error) throw error;
 }
 
 export async function extendAdminHostelSubscription(hostelId: string, days: number, reason: string) {
@@ -1224,7 +1199,24 @@ export async function editResidentDb(residentId: string, updatedData: any) {
   return data;
 }
 
+async function assertHostelBedCapacity(hostelId: string, bedsToAdd: number, bedsToRemove = 0) {
+  const [hostelResult, bedsResult] = await Promise.all([
+    supabase.from('hostels').select('total_beds').eq('id', hostelId).single(),
+    supabase.from('beds').select('id', { count: 'exact', head: true }).eq('hostel_id', hostelId),
+  ]);
+  if (hostelResult.error) throw hostelResult.error;
+  if (bedsResult.error) throw bedsResult.error;
+
+  const limit = Number(hostelResult.data.total_beds || 0);
+  const currentCount = bedsResult.count || 0;
+  const requestedCount = currentCount - bedsToRemove + bedsToAdd;
+  if (requestedCount > limit) {
+    throw new Error(`BED_CAPACITY_EXCEEDED: This hostel is configured for ${limit} beds. Contact support to request more capacity.`);
+  }
+}
+
 export async function addRoomDb(hostelId: string, floorId: string, roomData: any) {
+  await assertHostelBedCapacity(hostelId, roomData.numBeds);
   const { data: room, error: roomError } = await supabase
     .from('rooms')
     .insert({
@@ -1254,6 +1246,10 @@ export async function addRoomDb(hostelId: string, floorId: string, roomData: any
 
 export async function updateRoomSetupDb(roomId: string, roomData: any, bedsData: { bedsToAdd: number, bedsToRemove: string[] }) {
   console.log('updateRoomSetupDb START:', { roomId, roomData, bedsData });
+
+  const { data: roomInfo, error: roomInfoErr } = await supabase.from('rooms').select('hostel_id').eq('id', roomId).single();
+  if (roomInfoErr) throw roomInfoErr;
+  await assertHostelBedCapacity(roomInfo.hostel_id, bedsData.bedsToAdd, bedsData.bedsToRemove.length);
   
   // Update room
   const { error: roomError } = await supabase
@@ -1288,10 +1284,6 @@ export async function updateRoomSetupDb(roomId: string, roomData: any, bedsData:
     if (bedsError) throw bedsError;
     const existingCount = currentBeds ? currentBeds.length : 0;
     
-    // We fetch hostel_id from room
-    const { data: roomInfo, error: roomInfoErr } = await supabase.from('rooms').select('hostel_id').eq('id', roomId).single();
-    if (roomInfoErr) throw roomInfoErr;
-    
     if(roomInfo) {
       const bedsToInsert = Array.from({ length: bedsData.bedsToAdd }).map((_, idx) => ({
         hostel_id: roomInfo.hostel_id,
@@ -1324,7 +1316,7 @@ export async function copyFloorLayoutDb(sourceFloorId: string, targetFloorId: st
       .eq('floor_id', sourceFloorId),
     supabase.from('rooms').select('id, hostel_id, room_number, beds(id, status)')
       .eq('floor_id', targetFloorId),
-    supabase.from('rooms').select('room_number').eq('hostel_id', targetFloor.hostel_id),
+    supabase.from('rooms').select('id, room_number').eq('hostel_id', targetFloor.hostel_id),
   ]);
   if (sourceResult.error) throw sourceResult.error;
   if (targetResult.error) throw targetResult.error;
@@ -1332,6 +1324,9 @@ export async function copyFloorLayoutDb(sourceFloorId: string, targetFloorId: st
 
   const sourceRooms = [...(sourceResult.data || [])].sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
   const targetRooms = [...(targetResult.data || [])].sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
+  const sourceBedCount = sourceRooms.reduce((count, room) => count + (room.beds?.length || 0), 0);
+  const targetBedCount = targetRooms.reduce((count, room) => count + (room.beds?.length || 0), 0);
+  await assertHostelBedCapacity(targetFloor.hostel_id, sourceBedCount, targetBedCount);
   if (targetRooms.some(room => room.beds?.some((bed: any) => bed.status !== 'vacant'))) {
     throw new Error('Target floor has occupied or reserved beds. Move residents first.');
   }
@@ -1347,26 +1342,40 @@ export async function copyFloorLayoutDb(sourceFloorId: string, targetFloorId: st
     }
   }
 
+  const getCopiedRoomNumber = (roomNumber: string, index: number) => {
+    const sourceFloorPrefix = String(sourceFloor.floor_number);
+    const targetFloorPrefix = String(targetFloor.floor_number);
+    if (roomNumber.startsWith(sourceFloorPrefix)) {
+      return `${targetFloorPrefix}${roomNumber.slice(sourceFloorPrefix.length)}`;
+    }
+    const letterSuffix = roomNumber.match(/[A-Za-z]+$/)?.[0] || '';
+    return `${targetFloorPrefix}${String(index + 1).padStart(2, '0')}${letterSuffix}`;
+  };
+  const targetRoomIdSet = new Set(targetRooms.map(room => room.id));
+  const usedNumbers = new Set((roomNumbersResult.data || [])
+    .filter(room => !targetRoomIdSet.has(room.id))
+    .map(room => String(room.room_number).toLowerCase()));
+  const copiedRoomNumbers = sourceRooms.map((room, index) => getCopiedRoomNumber(room.room_number, index));
+  for (const roomNumber of copiedRoomNumbers) {
+    const normalizedRoomNumber = roomNumber.toLowerCase();
+    if (usedNumbers.has(normalizedRoomNumber)) {
+      throw new Error(`Cannot copy layout because room ${roomNumber} already exists.`);
+    }
+    usedNumbers.add(normalizedRoomNumber);
+  }
+
   const extraRooms = targetRooms.slice(sourceRooms.length);
   if (extraRooms.length > 0) {
     const { error } = await supabase.from('rooms').delete().in('id', extraRooms.map(room => room.id));
     if (error) throw error;
   }
 
-  const usedNumbers = new Set((roomNumbersResult.data || []).map(room => String(room.room_number).toLowerCase()));
-  let nextRoomIndex = 1;
   for (let index = 0; index < sourceRooms.length; index++) {
     const source = sourceRooms[index];
+    const roomNumber = copiedRoomNumbers[index];
     let target = targetRooms[index];
     let targetRoomId = target?.id;
     if (!target) {
-      let roomNumber = `${targetFloor.floor_number}${String(nextRoomIndex).padStart(2, '0')}`;
-      while (usedNumbers.has(roomNumber.toLowerCase())) {
-        nextRoomIndex++;
-        roomNumber = `${targetFloor.floor_number}${String(nextRoomIndex).padStart(2, '0')}`;
-      }
-      nextRoomIndex++;
-      usedNumbers.add(roomNumber.toLowerCase());
       const { data: createdRoom, error } = await supabase.from('rooms').insert({
         hostel_id: targetFloor.hostel_id,
         floor_id: targetFloor.id,
@@ -1378,6 +1387,7 @@ export async function copyFloorLayoutDb(sourceFloorId: string, targetFloorId: st
       targetRoomId = createdRoom.id;
     } else {
       const { error } = await supabase.from('rooms').update({
+        room_number: roomNumber,
         base_rent: source.base_rent,
         layout_id: source.layout_id,
       }).eq('id', target.id);
@@ -1535,9 +1545,24 @@ export async function restoreResidentDb(residentId: string) {
 }
 
 export async function fetchPublicHostelForJoin(hostelId: string): Promise<{ id: string; hostelName: string; contactPhone?: string } | null> {
-  const { data, error } = await supabase.rpc('get_public_hostel_for_join', {
-    p_hostel_ref: hostelId,
-  });
+  // Public QR pages must never wait indefinitely if the Data API stalls.
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12_000);
+  let data: any;
+  let error: any;
+  try {
+    const result = await supabase.rpc('get_public_hostel_for_join', {
+      p_hostel_ref: hostelId,
+    }).abortSignal(controller.signal);
+    data = result.data;
+    error = result.error;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Loading hostel details timed out. Check your connection and try again.');
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+  if (controller.signal.aborted) throw new Error('Loading hostel details timed out. Check your connection and try again.');
   if (error) throw error;
   const hostel = Array.isArray(data) ? data[0] : data;
   return hostel?.id ? {
@@ -1604,16 +1629,23 @@ export async function updateHostelData(userId: string, hostelId: string, updated
 
   // Update Hostel Table
   if (hostelId) {
+    const hostelUpdate: Record<string, unknown> = {
+      name: updatedProfile.hostelName,
+      city: updatedProfile.city,
+      state: updatedProfile.state,
+      country: updatedProfile.country,
+      pincode: updatedProfile.pincode,
+      reminder_template: updatedProfile.reminderTemplate,
+    };
+    if (updatedProfile.upiPaymentLinksEnabled !== undefined) {
+      hostelUpdate.upi_payment_links_enabled = updatedProfile.upiPaymentLinksEnabled === true;
+    }
+    if (updatedProfile.upiAccounts !== undefined) {
+      hostelUpdate.upi_accounts = updatedProfile.upiAccounts;
+    }
     const { error: hostelError } = await supabase
       .from('hostels')
-      .update({
-        name: updatedProfile.hostelName,
-        city: updatedProfile.city,
-        state: updatedProfile.state,
-        country: updatedProfile.country,
-        pincode: updatedProfile.pincode,
-        reminder_template: updatedProfile.reminderTemplate,
-      })
+      .update(hostelUpdate)
       .eq('id', hostelId);
     if (hostelError) throw hostelError;
   }

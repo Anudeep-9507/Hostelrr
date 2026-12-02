@@ -16,7 +16,10 @@ import { MarkDepositPaidModal } from '../components/MarkDepositPaidModal';
 import ResidentStatusCard from '../components/ResidentStatusCard';
 import { PrivatePhoto } from '../components/PrivatePhoto';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
+import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { reserveExternalWindow } from '../lib/openExternalUrl';
 import ResidentAvatar from '../components/ResidentAvatar';
+import { openExternalUrl } from '../lib/openExternalUrl';
 
 type ViewMode = 'all' | 'floor' | 'room' | 'vacating' | 'reserved';
 const MAX_RESIDENT_PHOTO_SIZE = 1024 * 1024;
@@ -42,7 +45,7 @@ export default function Residents() {
     if (isInitialVacating) return 'vacating';
     return 'all';
   });
-  const [currentSort, setCurrentSort] = useState(() => (isInitialVacating ? 'vacating' : 'all'));
+  const [currentSort, setCurrentSort] = useState(() => (isInitialVacating ? '14' : 'all'));
   const [showHistory, setShowHistory] = useState(false);
   const [selectedResident, setSelectedResident] = useState<Resident | PastResident | null>(null);
   const [profileTab, setProfileTab] = useState<'info' | 'payment'>('info');
@@ -70,10 +73,21 @@ export default function Residents() {
   const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
   const reservedResidents = residents.filter(resident => isResidentReserved(resident, floors));
   const todayIST = getTodayIST();
-  const vacatingResidents = residents.filter(r => {
-    if (r.status === 'reserved' || !r.vacatingDate) return false;
-    return r.vacatingDate >= todayIST;
+  const getVacatingDays = (vacatingDate?: string) => {
+    if (!vacatingDate) return null;
+    const toUtcDay = (date: string) => {
+      const [year, month, day] = date.slice(0, 10).split('-').map(Number);
+      return Date.UTC(year, month - 1, day);
+    };
+    return Math.round((toUtcDay(vacatingDate) - toUtcDay(todayIST)) / 86_400_000);
+  };
+  const allVacatingResidents = residents.filter(r => {
+    if (isResidentReserved(r, floors) || !r.vacatingDate) return false;
+    const daysUntilVacating = getVacatingDays(r.vacatingDate);
+    return daysUntilVacating !== null && daysUntilVacating >= 0;
   });
+  const vacatingDaysFilter = currentSort === 'all' ? Infinity : Number(currentSort) || 14;
+  const vacatingResidents = allVacatingResidents.filter(r => (getVacatingDays(r.vacatingDate) ?? Infinity) <= vacatingDaysFilter);
   const initialFilterApplied = React.useRef(isInitialReserved || isInitialVacating);
 
   React.useEffect(() => {
@@ -94,7 +108,7 @@ export default function Residents() {
 
     if (shouldShowVacating) {
       setViewMode('vacating');
-      setCurrentSort('vacating');
+      setCurrentSort('14');
       initialFilterApplied.current = true;
       if (currentRouteState?.showVacatingSoon) {
         navigate(location.pathname + location.search, { replace: true, state: {} });
@@ -104,15 +118,15 @@ export default function Residents() {
 
     if (!initialFilterApplied.current && !isDataLoading) {
       initialFilterApplied.current = true;
-      if (vacatingResidents.length > 0) {
+      if (allVacatingResidents.length > 0) {
         setViewMode('vacating');
-        setCurrentSort('vacating');
+        setCurrentSort('14');
       } else {
         setViewMode('all');
         setCurrentSort('all');
       }
     }
-  }, [isDataLoading, location.pathname, location.search, location.state, navigate, vacatingResidents.length]);
+  }, [isDataLoading, location.pathname, location.search, location.state, navigate, allVacatingResidents.length]);
 
   React.useEffect(() => {
     if (isDataLoading) return;
@@ -151,22 +165,18 @@ export default function Residents() {
     setSelectedResident(null);
   });
 
-  const openWhatsAppReminder = (resident: Resident, message: string) => {
+  const openWhatsAppReminder = (resident: Resident, message: string, pendingWindow: Window | null = null) => {
     const waUrl = getWhatsAppUrl(resident.phone, message);
     if (!waUrl) {
       toast.error('Invalid Indian mobile number');
       return;
     }
 
-    const whatsappTab = window.open(waUrl, '_blank');
-    if (!whatsappTab) {
-      toast.error('Your browser blocked the WhatsApp tab. Allow pop-ups for Hostelrr and try again.');
-      return;
-    }
+    void openExternalUrl(waUrl, true, pendingWindow).catch(() => toast.error('Could not open WhatsApp.'));
     toast.success(`Opening WhatsApp for ${resident.name}`);
   };
 
-  const handleSendReminder = (resident: Resident) => {
+  const handleSendReminder = async (resident: Resident) => {
     if (!resident.phone) {
       toast.error('Resident phone number not available');
       return;
@@ -182,7 +192,11 @@ export default function Residents() {
     const rentAmount = getResidentDueDisplayAmount(resident, floors);
     const dueDateDisplay = resident.dueDate ? getDayAndMonth(resident.dueDate) : 'Today';
 
-    const message = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
+    if (hostelProfile?.upiPaymentLinksEnabled && resident.paymentStatus === 'paid') {
+      toast.info('No rent payment is due for this resident.');
+      return;
+    }
+    let message = buildRentReminderMessage(hostelProfile?.reminderTemplate, {
       name: resident.name,
       amount: rentAmount,
       room: roomNum,
@@ -190,7 +204,19 @@ export default function Residents() {
       hostelName,
     });
 
-    openWhatsAppReminder(resident, message);
+    const pendingWindow = hostelProfile?.upiPaymentLinksEnabled ? reserveExternalWindow() : null;
+    if (hostelProfile?.upiPaymentLinksEnabled) {
+      try {
+        message = await appendOptionalRentPaymentLink(message, { enabled: true, hostelId: hostelProfile.id, residentId: resident.id });
+      } catch (error) {
+        console.error('Could not add rent payment link:', error);
+        pendingWindow?.close();
+        toast.error('Could not prepare UPI payment link. Reminder was not opened.');
+        return;
+      }
+    }
+
+    openWhatsAppReminder(resident, message, pendingWindow);
   };
 
   const handleSendDepositReminder = (resident: Resident) => {
@@ -254,7 +280,7 @@ export default function Residents() {
     if (mode === 'all') setCurrentSort('all');
     else if (mode === 'floor') setCurrentSort('floor_asc');
     else if (mode === 'room') setCurrentSort('room_asc');
-    else if (mode === 'vacating') setCurrentSort('vacating');
+    else if (mode === 'vacating') setCurrentSort('14');
     else if (mode === 'reserved') setCurrentSort('all');
   };
 
@@ -429,12 +455,7 @@ export default function Residents() {
       return dateB - dateA;
     });
   } else if (viewMode === 'vacating') {
-    // Sort by vacating date (nearest first)
-    sortedResidents.sort((a, b) => {
-      const dateA = new Date(a.vacatingDate || '').getTime();
-      const dateB = new Date(b.vacatingDate || '').getTime();
-      return dateA - dateB;
-    });
+    sortedResidents.sort((a, b) => (getVacatingDays(a.vacatingDate) ?? Infinity) - (getVacatingDays(b.vacatingDate) ?? Infinity));
   }
 
   const getStatusPill = (resident: Resident) => {
@@ -486,7 +507,7 @@ export default function Residents() {
             </div>
             <div className="min-w-0">
               <div className="font-bold text-gray-900 leading-tight truncate">{resident.name}</div>
-              <div className="text-sm text-gray-500 mt-1">Room {roomNum} · {bedLetter}</div>
+              <div className="text-sm text-gray-500 mt-1">{roomNum} · {bedLetter}</div>
             </div>
           </div>
           <button 
@@ -543,18 +564,24 @@ export default function Residents() {
     const vacatingOn = resident.vacatingDate ? formatDate(resident.vacatingDate) : null;
     const rentAmount = getResidentDueDisplayAmount(resident, floors);
     const bedStatus = getBedStatusFor(resident);
+    const daysUntilVacating = getVacatingDays(resident.vacatingDate);
 
     return (
       <div 
         key={resident.id} 
         onClick={() => setSelectedResident(resident)}
-        className="bg-white rounded-2xl p-4 md:p-5 border border-gray-200 shadow-sm flex flex-col gap-3 md:gap-4 transition-all hover:shadow-md cursor-pointer min-w-0"
+        className="relative bg-white rounded-2xl p-4 md:p-5 border border-gray-200 shadow-sm flex flex-col gap-3 md:gap-4 transition-all hover:shadow-md cursor-pointer min-w-0"
       >
+        {viewMode === 'vacating' && daysUntilVacating !== null && (
+          <span className="absolute top-3 right-3 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700">
+            {daysUntilVacating === 0 ? 'Today' : `${daysUntilVacating} day${daysUntilVacating === 1 ? '' : 's'}`}
+          </span>
+        )}
         <div className="flex min-w-0 items-center gap-3">
           <ResidentAvatar resident={resident} floors={floors} className="h-12 w-12" dotClassName="h-3 w-3" />
           <div className="min-w-0">
             <div className="font-bold text-gray-900 leading-tight truncate">{resident.name}</div>
-            <div className="text-sm text-gray-500 mt-1">Room {roomNum} · {bedLetter}</div>
+            <div className="text-sm text-gray-500 mt-1">{roomNum} · {bedLetter}</div>
             {vacatingOn && (
               <div className="mt-2">
                 <span className="px-2 py-0.5 bg-orange-100 text-orange-700 text-xs font-bold rounded-md">VACATING</span>
@@ -610,6 +637,14 @@ export default function Residents() {
             {sortedPastResidents.map(res => renderPastCard(res))}
           </div>
         </div>
+      );
+    }
+
+    if (viewMode === 'vacating') {
+      return (
+        sortedResidents.length === 0
+          ? <EmptyState icon={Calendar} title="No upcoming departures" subtitle={`Residents scheduled to vacate within ${currentSort === 'all' ? 'any time' : `the next ${vacatingDaysFilter} days`} will appear here.`} />
+          : renderGrid(sortedResidents)
       );
     }
 
@@ -732,10 +767,6 @@ export default function Residents() {
           })}
         </div>
       );
-    }
-
-    if (viewMode === 'vacating') {
-      return renderGrid(sortedResidents);
     }
 
     if (viewMode === 'reserved') {
@@ -872,6 +903,14 @@ export default function Residents() {
                   <option value="room_desc">Room: High to Low</option>
                 </>
               )}
+              {viewMode === 'vacating' && (
+                <>
+                  <option value="7">Vacating in: 7 days</option>
+                  <option value="14">Vacating in: 14 days</option>
+                  <option value="30">Vacating in: 30 days</option>
+                  <option value="all">Vacating in: All</option>
+                </>
+              )}
             </select>
             <div className="absolute inset-y-0 right-0 flex items-center px-3 pointer-events-none text-gray-500">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -989,7 +1028,7 @@ export default function Residents() {
                 <a href={`tel:${selectedResident.phone}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100">
                   <Phone className="h-4 w-4" /> Call
                 </a>
-                <a href={`https://wa.me/${(selectedResident.phone || '').replace(/[^0-9]/g, '').startsWith('91') && (selectedResident.phone || '').replace(/[^0-9]/g, '').length === 12 ? (selectedResident.phone || '').replace(/[^0-9]/g, '') : ((selectedResident.phone || '').replace(/[^0-9]/g, '').length === 10 ? '91' + (selectedResident.phone || '').replace(/[^0-9]/g, '') : (selectedResident.phone || '').replace(/[^0-9]/g, ''))}`} target="_blank" rel="noopener noreferrer" className="min-h-11 flex items-center justify-center gap-2 px-4 py-2 bg-[#28a745] hover:bg-[#218838] text-white rounded-xl text-sm font-bold transition-colors shadow-sm">
+                <a href={`https://wa.me/${(selectedResident.phone || '').replace(/[^0-9]/g, '').startsWith('91') && (selectedResident.phone || '').replace(/[^0-9]/g, '').length === 12 ? (selectedResident.phone || '').replace(/[^0-9]/g, '') : ((selectedResident.phone || '').replace(/[^0-9]/g, '').length === 10 ? '91' + (selectedResident.phone || '').replace(/[^0-9]/g, '') : (selectedResident.phone || '').replace(/[^0-9]/g, ''))}`} target="_blank" rel="noopener noreferrer" onClick={(event) => { event.preventDefault(); void openExternalUrl(event.currentTarget.href, true).catch(() => toast.error('Could not open WhatsApp.')); }} className="min-h-11 flex items-center justify-center gap-2 px-4 py-2 bg-[#28a745] hover:bg-[#218838] text-white rounded-xl text-sm font-bold transition-colors shadow-sm">
                   <WhatsAppIcon className="w-5 h-5" /> WhatsApp
                 </a>
               </div>

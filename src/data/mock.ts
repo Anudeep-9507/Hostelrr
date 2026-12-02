@@ -89,6 +89,7 @@ export interface JoinRequest {
   areaAndCity?: string;
   state?: string;
   country?: string;
+  additionalQuestion?: string;
   requestDate: string;
   status: 'pending' | 'approved' | 'rejected';
   stayDuration?: number | null;
