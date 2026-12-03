@@ -80,7 +80,7 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({ isOpen
                 rel="noopener noreferrer"
                 onClick={(event) => {
                   event.preventDefault();
-                  void openExternalUrl(event.currentTarget.href, true).catch(() => undefined);
+                  void openExternalUrl(event.currentTarget.href, true).catch(() => toast.error('Could not open WhatsApp.'));
                 }}
                 className="group flex items-center justify-between gap-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/60 p-4 transition hover:bg-emerald-50 hover:border-emerald-300"
               >
@@ -90,36 +90,29 @@ export const ContactSupportModal: React.FC<ContactSupportModalProps> = ({ isOpen
                   </div>
                   <div>
                     <p className="text-sm font-extrabold text-emerald-950">Chat on WhatsApp</p>
-                    <p className="text-xs text-emerald-700 font-medium">+91 7330744800 · Instant replies</p>
+                    <p className="text-xs text-emerald-700 font-medium">Message our support team · Instant replies</p>
                   </div>
                 </div>
                 <ExternalLink size={16} className="text-emerald-600 transition group-hover:translate-x-0.5" />
               </a>
 
               {/* Phone */}
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4 transition hover:border-[#155dfc]/30 hover:bg-[#155dfc]/5">
+              <a
+                href="tel:+917330744800"
+                aria-label="Call Hostelrr support"
+                className="group flex items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4 transition hover:border-[#155dfc]/30 hover:bg-[#155dfc]/5"
+              >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#155dfc]/10 text-[#155dfc]">
                     <Phone size={18} />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-extrabold text-slate-800">Phone Call</p>
-                    <a href="tel:+917330744800" className="text-xs font-semibold text-[#155dfc] hover:underline block truncate">
-                      +91 7330744800
-                    </a>
+                    <p className="text-xs font-semibold text-[#155dfc]">Call our support team</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText('+91 7330744800');
-                    toast.success('Phone number copied to clipboard');
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs"
-                >
-                  <Copy size={13} /> Copy
-                </button>
-              </div>
+                <Phone size={16} className="text-[#155dfc] transition group-hover:translate-x-0.5" />
+              </a>
             </div>
 
             <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-center">

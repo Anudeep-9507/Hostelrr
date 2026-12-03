@@ -4,9 +4,11 @@ import {
   MOckFloors, MockResidents, MockPastResidents, MockActivities, MockJoinRequests
 } from '../data/mock';
 import { toast } from 'sonner';
+import { Capacitor } from '@capacitor/core';
 import { FLAGS } from '../core/env';
 import { compareBedLabels, getResidentPaymentStateForDate, getResidentDueDisplayAmount, getRoomBaseRent, getTodayIST } from '../lib/utils';
-import { unregisterAndroidPushDevice } from '../lib/nativePush';
+import { logoutCurrentSession } from '../lib/logout';
+import { shouldSignOutAfterUserVerification } from '../lib/authSession';
 
 export type PaymentsFilterType = 'All' | 'Paid' | 'Unpaid' | 'Pending' | 'Late' | 'Partially Paid';
 
@@ -207,8 +209,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = React.useState(true);
 
   React.useEffect(() => {
+    const isAndroidApp = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
     let currentUserId: string | null = null;
-    import('../supabaseClient').then(({ supabase }) => {
+    let active = true;
+    let authRevision = 0;
+    let unsubscribe: (() => void) | null = null;
+
+    void import('../supabaseClient').then(({ supabase }) => {
+      if (!active) return;
       const loadData = async (userId: string) => {
         setIsDataLoading(true);
         try {
@@ -255,22 +263,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       };
 
-      const verifySessionAndLoad = async (currentSession: any, skipLoadIfSameUser = false) => {
+      const clearAuthenticatedState = () => {
+        currentUserId = null;
+        setSession(null);
+        setHostelProfile(null);
+        setFloors([]);
+        setResidents([]);
+        setPastResidents([]);
+        setActivities([]);
+        setJoinRequests([]);
+        setDashboardStats(null);
+        setSubscriptionOverview(null);
+        setIsOnboardingComplete(false);
+        setDataFetchError(false);
+        localStorage.removeItem('hostelrr_onboarding');
+        setIsDataLoading(false);
+        setAuthLoading(false);
+      };
+
+      const verifySessionAndLoad = async (currentSession: any, revision: number, skipLoadIfSameUser = false) => {
         if (!currentSession?.user) {
-          currentUserId = null;
-          setSession(null);
-          setHostelProfile(null);
-          setFloors([]);
-          setResidents([]);
-          setPastResidents([]);
-          setActivities([]);
-          setJoinRequests([]);
-          setDashboardStats(null);
-          setSubscriptionOverview(null);
-          setIsOnboardingComplete(false);
-          localStorage.removeItem('hostelrr_onboarding');
-          setIsDataLoading(false);
-          setAuthLoading(false);
+          clearAuthenticatedState();
           return;
         }
 
@@ -279,71 +292,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // Publish session immediately so route guards can see auth state
-        // before the slower server verification and data load finish. Keep
-        // protected routes behind their loading state until the account's
-        // hostel profile has been resolved, or AuthGuard can briefly send
-        // returning owners through onboarding using the previous signed-out
-        // onboarding state.
+        // Retain local auth state while the server validates. Protected routes
+        // remain behind their existing loading guard during profile resolution.
         setIsDataLoading(true);
         setSession(currentSession);
-        setAuthLoading(false);
 
         try {
-          // Verify with the server to handle deleted users
           const { data: { user }, error } = await supabase.auth.getUser();
-          if (error || !user) {
+          if (revision !== authRevision || !active) return;
+          if (shouldSignOutAfterUserVerification(error, user, isAndroidApp)) {
             try {
-              await unregisterAndroidPushDevice();
-            } catch (pushError) {
-              console.warn('Could not unregister push device before auth reset:', pushError);
-            }
-            try {
-              await supabase.auth.signOut();
+              await logoutCurrentSession();
             } catch (e) {
               console.error("Auth: signOut failed", e);
             }
-            currentUserId = null;
-            setSession(null);
-            setHostelProfile(null);
-            setFloors([]);
-            setResidents([]);
-            setPastResidents([]);
-            setActivities([]);
-            setJoinRequests([]);
-            setIsDataLoading(false);
-            setAuthLoading(false);
+            clearAuthenticatedState();
             return;
           }
 
-          currentUserId = user.id;
+          // Network failures do not invalidate a locally persisted session.
+          currentUserId = user?.id || currentSession.user.id;
           setSession(currentSession);
           setAuthLoading(false);
-          loadData(user.id);
+          void loadData(currentUserId);
         } catch (err) {
+          if (revision !== authRevision || !active) return;
           console.error("Network or verification error:", err);
-          // A failed network check does not prove the saved session is invalid.
           currentUserId = currentSession.user.id;
           setSession(currentSession);
           setAuthLoading(false);
-          loadData(currentSession.user.id);
+          void loadData(currentSession.user.id);
         }
       };
 
-      supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
-        verifySessionAndLoad(initialSession, false);
-      });
-
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, currentSession) => {
-        if (_event === 'INITIAL_SESSION') return; // Handled by getSession above
+        const revision = ++authRevision;
         const skipLoadIfSameUser = ['SIGNED_IN', 'USER_UPDATED', 'TOKEN_REFRESHED'].includes(_event);
-        verifySessionAndLoad(currentSession, skipLoadIfSameUser);
+        // Leave Supabase's auth lock before making another auth request.
+        window.setTimeout(() => {
+          if (active) void verifySessionAndLoad(currentSession, revision, skipLoadIfSameUser);
+        }, 0);
       });
+      unsubscribe = () => subscription.unsubscribe();
 
-      return () => {
-        subscription.unsubscribe();
-      };
+    }).catch((error) => {
+      console.error('Could not initialize authentication:', error);
+      setAuthLoading(false);
+      setIsDataLoading(false);
     });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const updateHostelProfile = async (newProfile: any) => {

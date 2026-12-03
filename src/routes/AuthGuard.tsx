@@ -2,8 +2,9 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { ROUTES } from './routes';
 import { FLAGS } from '../core/env';
-import { Loader2, Database } from 'lucide-react';
+import { Database } from 'lucide-react';
 import EmptyState from '../components/EmptyState';
+import PageLoader from '../components/PageLoader';
 
 export default function AuthGuard() {
   const { session, authLoading, isDataLoading, isOnboardingComplete, dataFetchError, retryDataFetch } = useApp();
@@ -27,11 +28,7 @@ export default function AuthGuard() {
 
   // Show loading spinner while auth/data is being determined
   if (authLoading || isDataLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    );
+    return <PageLoader className="bg-gray-50" />;
   }
 
   // Not authenticated → redirect to sign in

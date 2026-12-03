@@ -1156,9 +1156,9 @@ export default function BuildingView() {
                           <ResidentAvatar resident={resident} floors={floors} className="h-12 w-12" dotClassName="h-3 w-3" />
                           <div>
                             <h4 className="font-bold text-gray-900 text-lg">{resident.name}</h4>
-                            <p className="text-xs text-gray-500">Joined {resident.joinDate}</p>
+                            <p className="text-xs text-gray-500">Joined {formatDate(resident.joinDate)}</p>
                             {resident.vacatingDate && (
-                              <p className="text-xs text-orange-600 font-medium mt-1">Vacating on {resident.vacatingDate}</p>
+                              <p className="text-xs text-orange-600 font-medium mt-1">Vacating on {formatDate(resident.vacatingDate)}</p>
                             )}
                           </div>
                         </div>

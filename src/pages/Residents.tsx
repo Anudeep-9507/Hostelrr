@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { FLAGS } from '../core/env';
 import DefaultAvatar from '../components/DefaultAvatar';
-import { Plus, Phone, X, History, ArrowLeft, Calendar, LogOut, UserPlus, Users, IndianRupee, FileText, CheckCircle2, Edit, User, Upload, Image as ImageIcon, Trash2, BedDouble } from 'lucide-react';
+import { Plus, Phone, X, History, ArrowLeft, Calendar, LogOut, UserPlus, Users, IndianRupee, FileText, CheckCircle2, Edit, User, Upload, Image as ImageIcon, Trash2, BedDouble, Info } from 'lucide-react';
 import { cn, formatDate, getNamesFromIds, getTodayIST, convertToIST, getCurrentTimeIST, getTransactionSortTimestamp, getResidentRentAmount, getResidentDueDisplayAmount, getWhatsAppUrl, isResidentReserved } from '../lib/utils';
 import EmptyState from '../components/EmptyState';
 import { Resident, PastResident, MockPastResidents } from '../data/mock';
@@ -20,6 +20,36 @@ import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
 import { reserveExternalWindow } from '../lib/openExternalUrl';
 import ResidentAvatar from '../components/ResidentAvatar';
 import { openExternalUrl } from '../lib/openExternalUrl';
+
+function RentChangeInfo({ resident }: { resident: Resident }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const effectiveDate = resident.rentChangeEffectiveDate;
+  const hasPendingChange = resident.status !== 'reserved' &&
+    resident.rentChangePreviousAmount !== undefined &&
+    (!effectiveDate || effectiveDate > getTodayIST());
+
+  if (!hasPendingChange) return null;
+
+  const newRent = Number(resident.monthlyRent) || 0;
+  return (
+    <span className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label={`Rent change details for ${resident.name}`}
+        aria-expanded={isOpen}
+        onClick={(event) => { event.stopPropagation(); setIsOpen(open => !open); }}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-full text-blue-600 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      >
+        <Info className="h-4 w-4" />
+      </button>
+      {isOpen && (
+        <span role="tooltip" className="absolute bottom-full right-0 z-50 mb-2 w-64 rounded-xl border border-blue-100 bg-white p-3 text-left text-xs font-medium leading-relaxed text-slate-700 shadow-xl">
+          Rent changed from ₹{Number(resident.rentChangePreviousAmount).toLocaleString('en-IN')} to ₹{newRent.toLocaleString('en-IN')}. The current billing cycle stays unchanged; the new rent applies {effectiveDate ? `from ${formatDate(effectiveDate)}` : 'from the next billing cycle'}.
+        </span>
+      )}
+    </span>
+  );
+}
 
 type ViewMode = 'all' | 'floor' | 'room' | 'vacating' | 'reserved';
 const MAX_RESIDENT_PHOTO_SIZE = 1024 * 1024;
@@ -51,9 +81,14 @@ export default function Residents() {
   const [profileTab, setProfileTab] = useState<'info' | 'payment'>('info');
   const [residentToVacate, setResidentToVacate] = useState<Resident | null>(null);
   const [residentToEdit, setResidentToEdit] = useState<Resident | null>(null);
+  const [editMonthlyRent, setEditMonthlyRent] = useState('');
+  const [editVacatingDate, setEditVacatingDate] = useState('');
   const [residentEditFiles, setResidentEditFiles] = useState<{ photo?: File }>({});
   const [isEditingFiles, setIsEditingFiles] = useState(false);
+  const [isPhotoActionsOpen, setIsPhotoActionsOpen] = useState(false);
+  const [showPhotoReplaceConfirm, setShowPhotoReplaceConfirm] = useState(false);
   const [showPhotoRemovalConfirm, setShowPhotoRemovalConfirm] = useState(false);
+  const photoInputRef = React.useRef<HTMLInputElement>(null);
   const [historyResidentToDelete, setHistoryResidentToDelete] = useState<PastResident | null>(null);
   const [isUploadingProfileDoc, setIsUploadingProfileDoc] = useState(false);
   const [residentToMarkDepositPaid, setResidentToMarkDepositPaid] = useState<Resident | null>(null);
@@ -310,13 +345,16 @@ export default function Residents() {
   const handleResidentPhotoRemoval = async () => {
     if (!residentToEdit?.photoPath && !residentToEdit?.photoUrl) return;
 
+    const removedResidentId = residentToEdit.id;
     setIsEditingFiles(true);
     try {
-      await deleteResidentPhoto(residentToEdit.id);
+      await deleteResidentPhoto(removedResidentId);
       await syncStateWithDb();
       setShowPhotoRemovalConfirm(false);
       setResidentEditFiles({});
-      setResidentToEdit(null);
+      setResidentToEdit(current => current?.id === removedResidentId
+        ? { ...current, photoPath: undefined, photoUrl: undefined }
+        : current);
       toast.success('Resident photo removed');
     } catch (error: any) {
       toast.error(error?.message || 'Failed to remove photo');
@@ -562,7 +600,7 @@ export default function Residents() {
     const { roomName: roomNum, bedName: bedLetter } = getNamesFromIds(floors, resident.roomId, resident.bedId);
     const joinDate = formatDate(resident.joinDate);
     const vacatingOn = resident.vacatingDate ? formatDate(resident.vacatingDate) : null;
-    const rentAmount = getResidentDueDisplayAmount(resident, floors);
+    const rentAmount = Number(resident.monthlyRent) || 0;
     const bedStatus = getBedStatusFor(resident);
     const daysUntilVacating = getVacatingDays(resident.vacatingDate);
 
@@ -602,7 +640,7 @@ export default function Residents() {
         </div>
         
         <div className="flex items-center justify-between gap-3 pt-1">
-          <div className="font-bold text-gray-900">₹{rentAmount.toLocaleString('en-IN')}/mo</div>
+          <div className="flex items-center gap-1 font-bold text-gray-900">₹{rentAmount.toLocaleString('en-IN')}/mo <RentChangeInfo resident={resident} /></div>
           {getStatusPill(resident)}
         </div>
       </div>
@@ -958,7 +996,12 @@ export default function Residents() {
               <div className="flex items-center gap-2">
                 {('paymentStatus' in selectedResident) && (
                   <button
-                    onClick={() => setResidentToEdit(selectedResident as Resident)}
+                    onClick={() => {
+                      const resident = selectedResident as Resident;
+                      setEditVacatingDate(resident.vacatingDate || '');
+                      setEditMonthlyRent(String(resident.monthlyRent ?? resident.dueAmount ?? 0));
+                      setResidentToEdit(resident);
+                    }}
                     className="min-h-10 px-3.5 text-[13px] font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-950 rounded-xl transition-all"
                   >
                     Edit
@@ -1141,7 +1184,7 @@ export default function Residents() {
                     {('dueAmount' in selectedResident) && (
                       <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
                         <span className="flex items-center gap-2 text-xs text-gray-500 font-medium mb-1.5"><IndianRupee className="w-4 h-4" /> Monthly Rent</span>
-                        <span className="text-sm font-semibold text-gray-900">₹{getResidentRentAmount(selectedResident as Resident, floors).toLocaleString('en-IN')}</span>
+                        <span className="inline-flex items-center gap-1 text-sm font-semibold text-gray-900">₹{getResidentRentAmount(selectedResident as Resident, floors).toLocaleString('en-IN')} <RentChangeInfo resident={selectedResident as Resident} /></span>
                       </div>
                     )}
                     <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
@@ -1459,28 +1502,61 @@ export default function Residents() {
                               <CheckCircle2 className="w-3 h-3" /> {residentEditFiles[file.key as keyof typeof residentEditFiles] ? 'New file selected' : 'Uploaded'}
                             </p>
                           )}
-                          {file.current && !residentEditFiles[file.key as keyof typeof residentEditFiles] && (
-                            <button
-                              type="button"
-                              disabled={isEditingFiles}
-                              onClick={() => setShowPhotoRemovalConfirm(true)}
-                              className="mt-1 text-[11px] font-semibold text-red-600 hover:text-red-700 disabled:opacity-50"
-                            >
-                              Remove photo
-                            </button>
-                          )}
                         </div>
                       </div>
-                      <label className="relative inline-flex min-h-10 items-center justify-center px-4 py-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-xs font-bold text-gray-700 shadow-sm cursor-pointer transition-all hover:bg-gray-50">
-                        {file.current || residentEditFiles[file.key as keyof typeof residentEditFiles] ? 'Replace' : 'Upload'}
-                        <input 
-                          type="file" 
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          disabled={isEditingFiles}
+                          aria-haspopup="menu"
+                          aria-expanded={isPhotoActionsOpen}
+                          onClick={() => setIsPhotoActionsOpen(open => !open)}
+                          className="inline-flex min-h-10 items-center justify-center rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 shadow-sm transition-all hover:border-gray-300 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Manage photo
+                        </button>
+                        {isPhotoActionsOpen && (
+                          <div role="menu" className="absolute right-0 top-full z-20 mt-2 w-48 overflow-hidden rounded-xl border border-gray-200 bg-white p-1 shadow-lg">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setIsPhotoActionsOpen(false);
+                                if (file.current && !residentEditFiles.photo) {
+                                  setShowPhotoReplaceConfirm(true);
+                                } else {
+                                  photoInputRef.current?.click();
+                                }
+                              }}
+                              className="block w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                            >
+                              {residentEditFiles.photo ? 'Choose another photo' : file.current ? 'Replace photo' : 'Upload photo'}
+                            </button>
+                            {file.current && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={isEditingFiles}
+                                onClick={() => {
+                                  setIsPhotoActionsOpen(false);
+                                  setShowPhotoRemovalConfirm(true);
+                                }}
+                                className="block w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                              >
+                                Remove photo
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <input
+                          ref={photoInputRef}
+                          type="file"
                           accept={file.accept}
-                          className="sr-only" 
+                          className="sr-only"
                           onChange={(e) => {
                             const selectedFile = e.currentTarget.files?.[0];
+                            e.currentTarget.value = '';
                             if (selectedFile && selectedFile.size > MAX_RESIDENT_PHOTO_SIZE) {
-                              e.currentTarget.value = '';
                               toast.error('Photo must be 1 MB or smaller.');
                               return;
                             }
@@ -1489,7 +1565,7 @@ export default function Residents() {
                             }
                           }}
                         />
-                      </label>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1561,8 +1637,19 @@ export default function Residents() {
                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                       <IndianRupee className="h-4 w-4 text-gray-500" />
                     </div>
-                    <input type="number" name="monthlyRent" defaultValue={(residentToEdit as any).monthlyRent ?? residentToEdit.dueAmount} className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl pl-9 pr-4 py-3 text-sm outline-none transition-all" />
+                    <input
+                      type="number"
+                      name="monthlyRent"
+                      value={editMonthlyRent}
+                      onChange={(event) => setEditMonthlyRent(event.target.value)}
+                      className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl pl-9 pr-4 py-3 text-sm outline-none transition-all"
+                    />
                   </div>
+                  {editMonthlyRent !== '' && Number(editMonthlyRent) !== Number(residentToEdit.monthlyRent ?? residentToEdit.dueAmount ?? 0) && (
+                    <p role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs leading-relaxed text-blue-800">
+                      Changing rent won’t change the current billing cycle or any amount already issued. The new rent applies to future cycles.
+                    </p>
+                  )}
                 </div>
 
                 {collectsSecurityDeposit && <div className="space-y-1.5">
@@ -1577,7 +1664,18 @@ export default function Residents() {
 
                 {residentToEdit.status !== 'reserved' && <div className="space-y-1.5">
                   <label className="text-sm font-medium text-gray-900 block">Vacating Date <span className="text-gray-400">(Optional)</span></label>
-                  <input type="date" name="vacatingDate" defaultValue={residentToEdit.vacatingDate || ''} className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl px-4 py-3 text-sm outline-none transition-all" />
+                  <input type="date" name="vacatingDate" value={editVacatingDate} onChange={(event) => setEditVacatingDate(event.target.value)} className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl px-4 py-3 text-sm outline-none transition-all" />
+                  {editVacatingDate && (() => {
+                    const daysUntilVacating = getVacatingDays(editVacatingDate);
+                    if (daysUntilVacating === null) return null;
+                    const dayLabel = `${Math.abs(daysUntilVacating)} ${Math.abs(daysUntilVacating) === 1 ? 'day' : 'days'}`;
+                    const message = daysUntilVacating > 0
+                      ? `Vacating in ${dayLabel}.`
+                      : daysUntilVacating === 0
+                        ? 'Vacating today.'
+                        : `Vacating date was ${dayLabel} ago.`;
+                    return <p role="status" className="text-xs font-medium text-orange-700">{message}</p>;
+                  })()}
                   <p className="text-xs text-gray-500">For future planning only.</p>
                 </div>}
 
@@ -1605,6 +1703,44 @@ export default function Residents() {
             </motion.div>
           </motion.div>
           </>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showPhotoReplaceConfirm && residentToEdit && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[90] flex items-end justify-center bg-gray-900/50 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setShowPhotoReplaceConfirm(false)}
+          >
+            <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="replace-resident-photo-title"
+              aria-describedby="replace-resident-photo-description"
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="relative z-10 w-full max-w-md rounded-t-3xl bg-white shadow-xl sm:rounded-3xl"
+              onClick={event => event.stopPropagation()}
+            >
+              <div className="p-5 sm:p-6">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+                  <ImageIcon className="h-5 w-5" />
+                </div>
+                <h2 id="replace-resident-photo-title" className="mb-2 text-xl font-bold text-gray-900">Replace resident photo?</h2>
+                <p id="replace-resident-photo-description" className="text-sm leading-relaxed text-gray-600">
+                  Remove the current photo first. After removal, you can upload a new photo from the Manage photo menu.
+                </p>
+              </div>
+              <div className="flex flex-col-reverse gap-3 border-t border-gray-100 bg-gray-50 p-4 sm:flex-row sm:justify-end">
+                <button type="button" onClick={() => setShowPhotoReplaceConfirm(false)} className="min-h-11 rounded-xl border border-gray-200 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                <button type="button" onClick={() => { setShowPhotoReplaceConfirm(false); setShowPhotoRemovalConfirm(true); }} className="min-h-11 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-red-700">Remove photo</button>
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
 

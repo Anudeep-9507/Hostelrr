@@ -5,6 +5,7 @@ import { X, Download, ExternalLink, Eye, Loader2, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { toPng } from 'html-to-image';
+import { jsPDF } from 'jspdf';
 import HostelQrPoster from './HostelQrPoster';
 import { getPublicJoinUrl } from '../lib/appUrls';
 import { openExternalUrl } from '../lib/openExternalUrl';
@@ -97,9 +98,17 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
   const handleDownload = async () => {
     setGenerating(true);
     try {
-      const url = previewDataUrl ?? (await capturePoster());
-      await downloadFile(url, `hostelrr-${urlSlug}-qr-poster.png`);
-      toast.success('Poster ready to save');
+      const pngDataUrl = previewDataUrl ?? (await capturePoster());
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'px',
+        format: [1080, 1350],
+        hotfixes: ['px_scaling'],
+      });
+      pdf.addImage(pngDataUrl, 'PNG', 0, 0, 1080, 1350, undefined, 'FAST');
+      const pdfBlob = pdf.output('blob');
+      await downloadFile(pdfBlob, `hostelrr-${urlSlug}-qr-poster.pdf`);
+      toast.success('Poster PDF ready to save');
     } catch (e) {
       console.error(e);
       toast.error('Download failed. Try again.');
@@ -267,7 +276,7 @@ export default function QRCodeModal({ isOpen, onClose }: { isOpen: boolean; onCl
                 className="flex-1 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1e40af] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
                 {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                Download PNG
+                Download PDF
               </button>
             </div>
           </div>

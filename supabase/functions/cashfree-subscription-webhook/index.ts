@@ -1,10 +1,10 @@
 import {
-  cashfreeCredentials, cashfreeOrderPath, cashfreeRequest, cashfreeRupeesToPaise,
-  verifyCashfreeWebhookSignature, type CashfreeOrder,
+  cashfreeCredentials, cashfreeOrderPath, cashfreeOrderPaymentPath, cashfreeRequest,
+  cashfreeRupeesToPaise, verifyCashfreeWebhookSignature, type CashfreeOrder,
 } from '../_shared/cashfree.ts';
+import { cashfreePaymentAttemptMatches, cashfreeWebhookEventKey } from '../_shared/cashfreeWebhook.ts';
 import {
-  confirmVerifiedOrder, jsonResponse, normalizedOrderStatus, serviceClient,
-  updateProviderOrderStatus, type PaymentOrder,
+  jsonResponse, serviceClient, updateProviderOrderStatus, type PaymentOrder,
 } from '../_shared/subscriptionPayments.ts';
 
 type PaymentWebhook = {
@@ -15,10 +15,27 @@ type PaymentWebhook = {
   };
 };
 
+const supportedTypes = ['PAYMENT_SUCCESS_WEBHOOK', 'PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'] as const;
+const supportedPaymentStatuses = ['SUCCESS', 'FAILED', 'PENDING', 'USER_DROPPED', 'CANCELLED', 'VOID', 'NOT_ATTEMPTED'];
+
+async function finishWebhookEvent(db: ReturnType<typeof serviceClient>, eventKey: string, claimToken: string, processed: boolean) {
+  const { error } = await db.rpc('finish_subscription_cashfree_webhook_event', {
+    p_event_key: eventKey,
+    p_claim_token: claimToken,
+    p_processed: processed,
+  });
+  if (error) throw new Error('Cashfree webhook event state could not be saved.');
+}
+
 Deno.serve(async request => {
   if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
+  let db: ReturnType<typeof serviceClient> | null = null;
+  let eventKey: string | null = null;
+  let claimToken: string | null = null;
+  let claimed = false;
+  let completed = false;
   try {
-    const db = serviceClient();
+    db = serviceClient();
     const { secret } = cashfreeCredentials();
     const signature = request.headers.get('x-webhook-signature') || '';
     const timestamp = request.headers.get('x-webhook-timestamp') || '';
@@ -29,16 +46,20 @@ Deno.serve(async request => {
 
     let event: PaymentWebhook;
     try { event = JSON.parse(new TextDecoder().decode(rawBody)); } catch { return jsonResponse({ error: 'Invalid webhook body.' }, 400); }
-    const supportedTypes = ['PAYMENT_SUCCESS_WEBHOOK', 'PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'];
-    if (typeof event.type !== 'string' || !supportedTypes.includes(event.type)) return jsonResponse({ received: true });
+    if (typeof event.type !== 'string' || !supportedTypes.includes(event.type as typeof supportedTypes[number])) {
+      return jsonResponse({ received: true });
+    }
 
     const orderId = event.data?.order?.order_id;
     const orderAmount = event.data?.order?.order_amount;
     const orderCurrency = event.data?.order?.order_currency;
     const paymentStatus = event.data?.payment?.payment_status;
-    const cfPaymentId = event.data?.payment?.cf_payment_id;
-    if (typeof orderId !== 'string' || typeof orderAmount !== 'number' || typeof orderCurrency !== 'string') {
-      return jsonResponse({ error: 'Webhook order details are missing.' }, 400);
+    const rawPaymentId = event.data?.payment?.cf_payment_id;
+    const cfPaymentId = typeof rawPaymentId === 'string' || typeof rawPaymentId === 'number'
+      ? String(rawPaymentId) : null;
+    if (typeof orderId !== 'string' || typeof orderAmount !== 'number' || typeof orderCurrency !== 'string'
+      || typeof paymentStatus !== 'string' || !supportedPaymentStatuses.includes(paymentStatus)) {
+      return jsonResponse({ error: 'Webhook order or payment details are missing.' }, 400);
     }
 
     const { data, error } = await db.from('subscription_cashfree_orders')
@@ -46,39 +67,111 @@ Deno.serve(async request => {
       .eq('cashfree_order_id', orderId)
       .maybeSingle();
     if (error) throw new Error('Could not load the local Cashfree order.');
-    if (!data) {
-      // The merchant account may send other PG events to this endpoint.
-      return jsonResponse({ received: true });
-    }
+    if (!data) return jsonResponse({ received: true });
+
     const payment = data as PaymentOrder;
-    const providerPaise = cashfreeRupeesToPaise(orderAmount);
+    const payloadPaise = cashfreeRupeesToPaise(orderAmount);
     const reservedPaise = payment.amount_paise ?? cashfreeRupeesToPaise(payment.amount_inr);
-    if (orderCurrency !== payment.currency || providerPaise == null || reservedPaise == null || providerPaise !== reservedPaise) {
+    if (orderCurrency !== payment.currency || payloadPaise == null || reservedPaise == null || payloadPaise !== reservedPaise) {
       console.error('Cashfree webhook order mismatch:', payment.id);
       return jsonResponse({ error: 'Webhook order does not match the reserved payment.' }, 409);
     }
 
-    // Fetch canonical order state even for failure/drop events. An earlier
-    // failure event can arrive after a later successful attempt.
-    const order = await cashfreeRequest<CashfreeOrder>(cashfreeOrderPath(orderId), 'GET');
-    if (order.order_id !== payment.cashfree_order_id) return jsonResponse({ error: 'Cashfree order ID mismatch.' }, 409);
-    if (order.order_status === 'PAID') {
-      await confirmVerifiedOrder(db, payment, order, typeof cfPaymentId === 'string' || typeof cfPaymentId === 'number' ? cfPaymentId : null);
+    eventKey = await cashfreeWebhookEventKey({
+      type: event.type,
+      orderId,
+      cfPaymentId: cfPaymentId || undefined,
+      paymentStatus,
+      amount: orderAmount,
+      currency: orderCurrency,
+    });
+    claimToken = crypto.randomUUID();
+    const { data: claim, error: claimError } = await db.rpc('claim_subscription_cashfree_webhook_event', {
+      p_event_key: eventKey,
+      p_cashfree_order_id: orderId,
+      p_cf_payment_id: cfPaymentId,
+      p_event_type: event.type,
+      p_payment_status: paymentStatus,
+      p_claim_token: claimToken,
+    });
+    if (claimError) throw new Error('Could not claim the Cashfree webhook event.');
+    if (claim === 'processed') return jsonResponse({ received: true, duplicate: true });
+    if (claim === 'busy') return jsonResponse({ error: 'Webhook event is already being processed. Retry shortly.' }, 503);
+    if (claim !== 'claimed') throw new Error('Cashfree webhook event claim returned an invalid state.');
+    claimed = true;
+
+    if (event.type !== 'PAYMENT_SUCCESS_WEBHOOK') {
+      if (paymentStatus === 'SUCCESS') {
+        await finishWebhookEvent(db, eventKey, claimToken, true);
+        completed = true;
+        return jsonResponse({ error: 'Non-success event has a successful payment state.' }, 409);
+      }
+      await updateProviderOrderStatus(db, orderId, 'ACTIVE', paymentStatus);
+      await finishWebhookEvent(db, eventKey, claimToken, true);
+      completed = true;
       return jsonResponse({ received: true });
     }
-    if (event.type === 'PAYMENT_SUCCESS_WEBHOOK' && paymentStatus !== 'SUCCESS') {
-      return jsonResponse({ error: 'Successful payment event has a non-success payment state.' }, 409);
+
+    if (paymentStatus !== 'SUCCESS' || !cfPaymentId) {
+      await finishWebhookEvent(db, eventKey, claimToken, true);
+      completed = true;
+      return jsonResponse({ error: 'Successful payment event is missing its successful payment attempt.' }, 409);
     }
-    if (event.type === 'PAYMENT_SUCCESS_WEBHOOK') {
-      // Cashfree retries non-200 webhook responses. Keep the order unconfirmed
-      // and ask for redelivery until Get Order reports the canonical PAID state.
+
+    // Each Cashfree attempt has its own ID. Verify that exact attempt before
+    // accepting order-level PAID; a stale failed attempt cannot stand in for it.
+    const attempt = await cashfreeRequest<{
+      cf_payment_id?: string | number;
+      order_id?: string;
+      payment_status?: string;
+      order_amount?: number;
+      payment_amount?: number;
+      payment_currency?: string;
+    }>(cashfreeOrderPaymentPath(orderId, cfPaymentId), 'GET');
+    if (attempt.payment_status === 'PENDING') {
+      await finishWebhookEvent(db, eventKey, claimToken, false);
+      completed = true;
+      return jsonResponse({ error: 'Payment attempt is still pending at Cashfree.' }, 503);
+    }
+    if (attempt.payment_status !== 'SUCCESS' || String(attempt.cf_payment_id) !== cfPaymentId || attempt.order_id !== orderId) {
+      await finishWebhookEvent(db, eventKey, claimToken, true);
+      completed = true;
+      return jsonResponse({ error: 'Cashfree payment attempt does not match the successful webhook.' }, 409);
+    }
+
+    const order = await cashfreeRequest<CashfreeOrder>(cashfreeOrderPath(orderId), 'GET');
+    if (order.order_status !== 'PAID') {
+      await finishWebhookEvent(db, eventKey, claimToken, false);
+      completed = true;
       return jsonResponse({ error: 'Cashfree order is not yet confirmed as paid.' }, 503);
     }
-    await updateProviderOrderStatus(db, orderId, order.order_status || 'ACTIVE',
-      typeof paymentStatus === 'string' ? paymentStatus : undefined);
-    const status = normalizedOrderStatus(order.order_status);
-    return jsonResponse({ received: true, status });
+    if (!cashfreePaymentAttemptMatches({
+      reserved: { orderId: payment.cashfree_order_id, amountPaise: reservedPaise, currency: payment.currency },
+      eventPaymentId: cfPaymentId,
+      attempt,
+      order,
+    })) {
+      await finishWebhookEvent(db, eventKey, claimToken, true);
+      completed = true;
+      return jsonResponse({ error: 'Cashfree payment does not match the reserved subscription order.' }, 409);
+    }
+
+    const { error: confirmError } = await db.rpc('confirm_subscription_cashfree_payment_from_webhook', {
+      p_event_key: eventKey,
+      p_claim_token: claimToken,
+      p_payment_id: payment.id,
+      p_cashfree_order_id: payment.cashfree_order_id,
+      p_cf_payment_id: cfPaymentId,
+      p_order_amount: order.order_amount,
+      p_order_currency: order.order_currency,
+    });
+    if (confirmError) throw new Error('Verified Cashfree payment could not be committed.');
+    completed = true;
+    return jsonResponse({ received: true });
   } catch (error) {
+    if (db && eventKey && claimToken && claimed && !completed) {
+      try { await finishWebhookEvent(db, eventKey, claimToken, false); } catch { /* Another worker may own the retry lease. */ }
+    }
     console.error('Cashfree subscription webhook failed:', error instanceof Error ? error.message : 'unknown_error');
     return jsonResponse({ error: 'Webhook could not be processed.' }, 500);
   }

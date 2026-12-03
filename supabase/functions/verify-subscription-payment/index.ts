@@ -1,4 +1,4 @@
-import { cashfreeOrderPath, cashfreeRequest, type CashfreeOrder } from '../_shared/cashfree.ts';
+import { cashfreeCredentials, cashfreeOrderPath, cashfreeRequest, type CashfreeOrder } from '../_shared/cashfree.ts';
 import {
   authenticatedUser, clientsForUser, confirmVerifiedOrder, corsHeaders, jsonResponse,
   normalizedOrderStatus, updateProviderOrderStatus, type PaymentOrder,
@@ -11,6 +11,7 @@ Deno.serve(async request => {
   try {
     const { accessToken, authClient, serviceClient } = clientsForUser(request);
     const user = await authenticatedUser(authClient, accessToken);
+    cashfreeCredentials();
     let body: { cashfreeOrderId?: unknown };
     try { body = await request.json(); } catch { return jsonResponse({ error: 'Invalid request body.' }, 400); }
     if (typeof body.cashfreeOrderId !== 'string' || body.cashfreeOrderId.length < 1 || body.cashfreeOrderId.length > 128) {

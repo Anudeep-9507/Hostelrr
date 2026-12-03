@@ -16,16 +16,15 @@ test('hostels without a subscription row see setup guidance and no checkout', ()
 test('owner pricing and checkout use only the agreement quote', () => {
   assert.match(page, /quoteHostelSubscriptionPrice\(hostelProfile\.id\)/);
   assert.match(page, /agreementPriced = Boolean\(quoteDetails\?\.agreement_revision_id\)/);
-  assert.match(page, /Agreement pricing/);
-  assert.match(page, /additional_charges/);
-  assert.match(page, /formatPaise\(Number\(charge\.amount_paise\)\)/);
+  assert.match(page, /Payment processing charge/);
+  assert.match(page, /Total payable/);
   assert.match(page, /minimumFractionDigits: 2, maximumFractionDigits: 2/);
   assert.match(page, /!paidActive \|\| renewalWindowOpen/);
   assert.match(supabaseApi, /body: \{ hostelId, requestKey \}/);
 });
 
 test('pending order resumes from its stored snapshot without catalog inputs', () => {
-  assert.match(page, /latestPayment\?\.status === 'pending' \? latestPayment\.pricing_snapshot : null/);
+  assert.match(page, /latestPayment\?\.status === 'pending' \? latestPayment\.pricing : null/);
   assert.match(page, /latestPayment\?\.status === 'pending' \|\| !paidActive \|\| renewalWindowOpen/);
   assert.doesNotMatch(page, /planId|selectedPlan|matched_plan/);
 });

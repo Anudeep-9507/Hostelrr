@@ -6,6 +6,8 @@ interface SubscriptionAccessModalProps {
   onClose: () => void;
   onRenew: () => void;
   onHelp: () => void;
+  variant?: 'expired' | 'trial-ending';
+  trialEndsAt?: string | null;
 }
 
 export default function SubscriptionAccessModal({
@@ -13,7 +15,12 @@ export default function SubscriptionAccessModal({
   onClose,
   onRenew,
   onHelp,
+  variant = 'expired',
+  trialEndsAt,
 }: SubscriptionAccessModalProps) {
+  const trialEndLabel = trialEndsAt
+    ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(trialEndsAt))
+    : null;
   return (
     <AnimatePresence>
       {isOpen && (
@@ -48,10 +55,12 @@ export default function SubscriptionAccessModal({
               <CreditCard size={23} />
             </div>
             <h2 id="subscription-access-title" className="mt-4 text-lg font-extrabold text-slate-900">
-              Subscription Expired
+                {variant === 'trial-ending' ? 'Your trial is nearly over' : 'Subscription Expired'}
             </h2>
             <p className="mt-2 text-sm leading-6 text-slate-600">
-              Your account is limited because your subscription has expired. Renew to continue using hostel management features.
+              {variant === 'trial-ending'
+                ? `Your free trial${trialEndLabel ? ` ends on ${trialEndLabel}` : ' ends within 3 days'}. Review your subscription and choose a plan to keep using all hostel management features.`
+                : 'Your account is limited because your subscription has expired. Renew to continue using hostel management features.'}
             </p>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button
@@ -59,7 +68,7 @@ export default function SubscriptionAccessModal({
                 onClick={onRenew}
                 className="inline-flex min-h-11 items-center justify-center rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-700"
               >
-                Renew subscription
+                {variant === 'trial-ending' ? 'Review subscription' : 'Renew subscription'}
               </button>
               <button
                 type="button"

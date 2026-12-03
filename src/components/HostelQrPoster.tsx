@@ -97,19 +97,22 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
         {/* ── CTA heading ── */}
         <div style={{ textAlign: 'center' }}>
           {/* Minimized "Scan to Join Hostel" */}
-          <div style={{ fontSize: '34px', fontWeight: '700', lineHeight: 1.2, letterSpacing: '-0.5px' }}>
-            <span style={{ color: '#1D4ED8' }}>Scan</span>
-            <span style={{ color: '#0F172A' }}> to Join Hostel</span>
-          </div>
-          {/* Hostel name */}
           <div style={{
-            fontSize: '40px',
-            fontWeight: '700',
-            color: '#1D4ED8',
-            marginTop: '10px',
+            display: 'flex',
+            alignItems: 'baseline',
+            justifyContent: 'center',
+            gap: '10px',
+            whiteSpace: 'nowrap',
+            fontSize: '34px',
+            fontWeight: '400',
+            letterSpacing: '-0.5px',
             lineHeight: 1.2,
           }}>
-            {hostelName}
+            <span style={{ color: '#0F172A' }}>Scan</span>
+            <span style={{ color: '#0F172A' }}> to Join</span>
+            <span style={{ fontSize: '40px', fontWeight: '700', color: '#1D4ED8' }}>
+              {hostelName}
+            </span>
           </div>
         </div>
 
@@ -184,8 +187,14 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
               )}
             </div>
           </div>
-          <div style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', textAlign: 'center' }}>
-            Point any camera or browser at the QR to join
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+            <span style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', letterSpacing: '0.2px' }}>
+              hostelrr.in
+            </span>
           </div>
         </div>
 
@@ -206,17 +215,6 @@ export default function HostelQrPoster({ hostelName, joinUrl, posterRef, logoBas
             For free demo, contact 7330744800 or hostelrr.support@gmail.com
           </div>
 
-          {/* URL row with globe */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {/* Globe SVG */}
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-            </svg>
-            <span style={{ fontSize: '22px', color: '#94A3B8', fontWeight: '500', letterSpacing: '0.2px' }}>
-              hostelrr.in
-            </span>
-          </div>
         </div>
 
       </div>

@@ -54,6 +54,7 @@ export default function JoinForm() {
   const MAX_JOIN_PHOTO_SIZE = 1024 * 1024;
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRequiredFieldsValid, setIsRequiredFieldsValid] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const formRef = useRef<HTMLFormElement>(null);
@@ -74,7 +75,31 @@ export default function JoinForm() {
   const hostelId = hostel?.id;
   const ownerPhone = hostel?.contactPhone?.replace(/[^\d+]/g, '') || '';
 
+  const areJoinFormFieldsValid = (form: HTMLFormElement) => {
+    const formData = new FormData(form);
+    const name = String(formData.get('name') || '').trim();
+    const phone = String(formData.get('phone') || '').replace(/\D/g, '').slice(-10);
+    const emergencyContact = String(formData.get('emergencyContact') || '').replace(/\D/g, '').slice(-10);
+    const aadharNumber = String(formData.get('aadharNumber') || '').replace(/\D/g, '');
+    const state = String(formData.get('state') || '').trim();
+    const country = String(formData.get('country') || '').trim();
+    const stayDuration = String(formData.get('stayDurationDays') || '').trim();
+
+    return !form.querySelector(':invalid')
+      && name.length > 0
+      && phone.length === 10
+      && emergencyContact.length === 10
+      && /^\d{12}$/.test(aadharNumber)
+      && Boolean(formData.get('occupation'))
+      && state.length > 0
+      && state.length <= 100
+      && country.length > 0
+      && country.length <= 100
+      && (!stayDuration || (/^\d+$/.test(stayDuration) && Number(stayDuration) >= 1 && Number(stayDuration) <= 36500));
+  };
+
   const clearFieldError = (event: React.ChangeEvent<HTMLFormElement>) => {
+    setIsRequiredFieldsValid(areJoinFormFieldsValid(event.currentTarget));
     const target = event.target;
     if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
     const name = target.name;
@@ -453,7 +478,7 @@ export default function JoinForm() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-gray-900 block">Preferred Room Number <span className="text-gray-400 font-normal">(optional)</span></label>
+                  <label className="text-sm font-medium text-gray-900 block">Preferred Room Number <span className="text-gray-400 font-normal">(if any)</span></label>
                   <input
                     type="text"
                     name="preferredRoom"
@@ -462,7 +487,7 @@ export default function JoinForm() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-gray-900 block">Preferred Sharing Type <span className="text-gray-400 font-normal">(optional)</span></label>
+                  <label className="text-sm font-medium text-gray-900 block">Preferred Sharing Type <span className="text-gray-400 font-normal">(if any)</span></label>
                   <input
                     type="text"
                     name="preferredSharing"
@@ -506,7 +531,7 @@ export default function JoinForm() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-gray-900 block">Expected Stay <span className="text-gray-400 font-normal">(optional, days)</span></label>
+                  <label className="text-sm font-medium text-gray-900 block">Expected Stay <span className="text-gray-400 font-normal">(if any, days)</span></label>
                   <input
                     type="number"
                     name="stayDurationDays"
@@ -610,7 +635,7 @@ export default function JoinForm() {
               <div className="pt-4">
                 <button
                   type="submit"
-                  disabled={isSubmitting || isLoadingHostel || !hostelId || Boolean(photoFile && (turnstileLoading || !turnstileToken))}
+                  disabled={isSubmitting || isLoadingHostel || !hostelId || !isRequiredFieldsValid || Boolean(photoFile && (turnstileLoading || !turnstileToken))}
                   className="w-full bg-[#155dfc] hover:bg-[#0d4de8] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-4 rounded-xl shadow-lg shadow-[#155dfc]/30 transition-all active:scale-[0.98]"
                 >
                   {isSubmitting ? 'Submitting...' : photoFile && !turnstileToken ? 'Complete Photo Verification' : 'Submit Request'}

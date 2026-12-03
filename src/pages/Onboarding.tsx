@@ -4,7 +4,7 @@ import { ROUTES } from '../routes/routes';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, ArrowLeft, Check, CalendarDays, User2, LogOut, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { supabase } from '../supabaseClient';
+import { logoutCurrentSession } from '../lib/logout';
 
 const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -132,7 +132,7 @@ export default function Onboarding() {
   };
 
   const handleBackToSignIn = async () => {
-    await supabase.auth.signOut();
+    await logoutCurrentSession();
     navigate(ROUTES.login.path, { replace: true });
   };
 
@@ -700,7 +700,7 @@ export default function Onboarding() {
                 </div>
                 <button onClick={handleFinish} disabled={isFinishing} className={buttonClass}>
                   {isFinishing ? (
-                    <>Processing... <Loader2 className="w-5 h-5 animate-spin" /></>
+                    <>Building {hostelName} <Loader2 className="w-5 h-5 animate-spin" /></>
                   ) : (
                     <>Go to Dashboard <ArrowRight className="w-5 h-5" /></>
                   )}

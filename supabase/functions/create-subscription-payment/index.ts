@@ -1,4 +1,4 @@
-import { cashfreeOrderPath, cashfreeRequest, CashfreeApiError, type CashfreeOrder } from '../_shared/cashfree.ts';
+import { cashfreeCredentials, cashfreeOrderPath, cashfreeRequest, CashfreeApiError, type CashfreeOrder } from '../_shared/cashfree.ts';
 import { resolveAppOrigin, UnapprovedOriginError } from '../_shared/appOrigins.ts';
 import {
   authenticatedUser, clientsForUser, confirmVerifiedOrder, corsHeaders, isUuid, jsonResponse,
@@ -40,6 +40,7 @@ async function createCashfreeOrder(order: ReservedOrder, customer: Record<string
     order_meta: {
       return_url: `${returnOrigin}/subscription?payment_return=1`,
       notify_url: `${supabaseUrl}/functions/v1/cashfree-subscription-webhook`,
+      payment_methods: 'upi',
     },
     order_expiry_time: expiry,
   }, order.request_key);
@@ -66,6 +67,7 @@ Deno.serve(async request => {
   try {
     const { accessToken, authClient, userClient, serviceClient } = clientsForUser(request);
     const user = await authenticatedUser(authClient, accessToken);
+    const { environment: cashfreeEnvironment } = cashfreeCredentials();
     let body: { hostelId?: unknown; requestKey?: unknown };
     try { body = await request.json(); } catch { return jsonResponse({ error: 'Invalid request body.' }, 400); }
     if (typeof body.hostelId !== 'string' || !isUuid(body.requestKey)) {
@@ -157,17 +159,27 @@ Deno.serve(async request => {
       sessionId = await saveSession(serviceClient, order, created);
     }
 
+    const { data: ownerPricing, error: pricingError } = await serviceClient.rpc('subscription_owner_pricing_breakdown', {
+      p_pricing_snapshot: order.pricing_snapshot,
+      p_order_amount_paise: order.amount_paise,
+      p_order_amount_inr: order.amount_inr,
+    });
+    if (pricingError || !ownerPricing) {
+      return jsonResponse({ error: 'Could not load the subscription price breakdown.' }, 500);
+    }
+
     return jsonResponse({
       status: 'pending',
       paymentId: order.id,
       cashfreeOrderId: order.cashfree_order_id,
       paymentSessionId: sessionId,
+      cashfreeEnvironment,
       amountInr: order.amount_inr,
       billingDays: order.billing_days,
       billingPeriod: order.billing_period,
       billingMonths: order.billing_months,
       discountAmountInr: order.discount_amount_inr,
-      pricing: order.pricing_snapshot,
+      pricing: ownerPricing,
     });
   } catch (error) {
     console.error('Subscription payment order creation failed:', error instanceof Error ? error.message : 'unknown_error');

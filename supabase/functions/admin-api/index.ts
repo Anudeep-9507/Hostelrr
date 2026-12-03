@@ -1,4 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.3';
 import { normalizeMonthlyRecurringRevenue } from '../_shared/subscriptionPricing.ts';
 
 const corsHeaders = {
@@ -145,7 +145,7 @@ Deno.serve(async (request: Request) => {
         checked(db.from('hostel_subscriptions').select('id,hostel_id,status,trial_started_at,trial_ends_at,current_period_start,current_period_end,billing_period,billing_period_months,effective_amount_inr,recurring_amount_inr,created_at')),
         checked(db.from('hostel_subscription_agreements').select('id,hostel_id,enabled')),
         checked(db.from('hostel_subscription_agreement_revisions').select('id,agreement_id,revision_number,status,effective_from,configured_beds,price_per_bed_paise,billing_period,trial_days,additional_charges,discount_enabled,discount_type,discount_percentage,discount_amount_paise,discount_all_time,discount_starts_at,discount_ends_at').order('revision_number', { ascending: false })),
-        checked(db.from('subscription_cashfree_orders').select('id,hostel_id,subscription_id,hostel_name_snapshot,amount_inr,currency,billing_days,billing_months,billing_period,status,last_payment_status,cashfree_order_id,cf_payment_id,paid_at,created_at,order_expiry_time').order('created_at', { ascending: false }).limit(1000)),
+        checked(db.from('subscription_cashfree_orders').select('id,hostel_id,subscription_id,hostel_name_snapshot,amount_inr,currency,billing_days,billing_months,billing_period,status,last_payment_status,cashfree_order_id,cf_payment_id,paid_at,created_at,order_expiry_time,pricing_snapshot').order('created_at', { ascending: false }).limit(1000)),
         checked(db.from('subscription_admin_audit').select('id,admin_id,action,entity_type,entity_id,metadata,created_at').order('created_at', { ascending: false }).limit(12)),
         checked(db.from('activity_logs').select('hostel_id,created_at').order('created_at', { ascending: false }).limit(5000)),
       ]);
@@ -212,7 +212,7 @@ Deno.serve(async (request: Request) => {
       const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
       const istMonth = (value: string) => { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date(value)); return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}`; };
       const ownerGrowth = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); return { month: key, owners: owners.filter(o => istMonth(o.created_at) === key).length, hostels: hostelRows.filter(h => istMonth(h.created_at) === key).length }; });
-      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const cashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key).reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); return { month: key, amount: cashfree + upi, cashfree, upi }; });
+      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const paidCashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key); const cashfree = paidCashfree.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const estimatedCashfreeFee = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0); const estimatedCashfreeFeeGst = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); return { month: key, amount: cashfree + upi, cashfree, upi, estimated_cashfree_fee: estimatedCashfreeFee, estimated_cashfree_fee_gst: estimatedCashfreeFeeGst }; });
       const daysFromNow = (value: string | null | undefined) => value ? (new Date(value).getTime() - now) / 86400000 : Infinity;
       const activePaid = enrichedSubs.filter(s => withStatus(s) === 'active');
       const recurringMrr = activePaid.reduce((sum, s) => {
@@ -239,6 +239,9 @@ Deno.serve(async (request: Request) => {
           mrr: Math.round(recurringMrr),
           verified_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           collected_cashfree_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
+          estimated_cashfree_fee: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0),
+          estimated_cashfree_fee_gst: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0),
+          estimated_cashfree_net_settlement: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_net_settlement_paise || 0) / 100, 0),
           collected_manual_upi_revenue: legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           pending_revenue: paymentRows.filter(p => p.status === 'pending').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) },
         ownerGrowth, revenue, subscriptions: enrichedSubs, payments: paymentRows, historical_upi_payments: legacyPaymentRows, hostels: hostelRows,
@@ -347,7 +350,7 @@ Deno.serve(async (request: Request) => {
       
       const [reminderDefaults, hostels] = await Promise.all([
         checked(db.from('subscription_platform_settings').select('whatsapp_reminder_template').eq('singleton', true).single()),
-        checked(db.from('hostels').select('id,name,city,state,reminder_template').order('name')),
+        checked(db.from('hostels').select('id,name,city,state,reminder_template,reminder_template_is_custom').order('name')),
       ]);
       return response({ timezone: 'Asia/Kolkata', reminderTemplate: reminderDefaults.whatsapp_reminder_template, hostels, supported: ['whatsapp_reminders'] });
     }
@@ -363,7 +366,7 @@ Deno.serve(async (request: Request) => {
         return response({ success: true, affected: 1 });
       }
       await checked(db.from('subscription_platform_settings').update({ whatsapp_reminder_template: template, updated_by: user.id, updated_at: new Date().toISOString() }).eq('singleton', true));
-      const { data: affected, error: updateError } = await db.from('hostels').update({ reminder_template: template }).select('id');
+      const { data: affected, error: updateError } = await db.from('hostels').update({ reminder_template: template }).eq('reminder_template_is_custom', false).select('id');
       if (updateError) throw updateError;
       await log('global_reminder_template_updated', 'platform', null, { affected_hostels: affected?.length || 0 });
       return response({ success: true, affected: affected?.length || 0 });

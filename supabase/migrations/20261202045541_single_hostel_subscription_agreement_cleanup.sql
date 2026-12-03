@@ -5,6 +5,113 @@ BEGIN;
 
 -- Plan names and IDs in older Cashfree JSON snapshots remain untouched. The
 -- plan-specific relational columns are retired without deleting order rows.
+
+-- Preserve the deployed hostel deletion guards while removing checks that
+-- reference subscription plan tables and columns retired below. CREATE OR
+-- REPLACE preserves the existing owner and ACL; the trigger remains attached.
+CREATE OR REPLACE FUNCTION public.guard_hostel_delete_with_history()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.beds b
+    LEFT JOIN public.rooms r ON r.id = b.room_id
+    WHERE b.hostel_id = OLD.id OR r.hostel_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: bed inventory exists.' USING ERRCODE = '23503';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.rooms r
+    LEFT JOIN public.floors f ON f.id = r.floor_id
+    WHERE r.hostel_id = OLD.id OR f.hostel_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: rooms exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.floors WHERE hostel_id = OLD.id) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: floors exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.owner_notes WHERE hostel_id = OLD.id) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: owner notes exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.hostel_error_reports WHERE hostel_id = OLD.id) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: error reports exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.onboarding WHERE hostel_id = OLD.id) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: onboarding records exist.' USING ERRCODE = '23503';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.resident_photo_uploads upload
+    LEFT JOIN public.residents resident ON resident.id = upload.resident_id
+    WHERE upload.hostel_id = OLD.id OR resident.hostel_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: resident-photo uploads exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM public.join_photo_upload_intents intent
+    LEFT JOIN public.join_requests request ON request.id = intent.request_id
+    WHERE intent.hostel_id = OLD.id OR request.hostel_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: join-photo upload intents exist.' USING ERRCODE = '23503';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.bed_layout_templates WHERE hostel_id = OLD.id) THEN
+    RAISE EXCEPTION 'Cannot delete hostel: bed-layout templates exist.' USING ERRCODE = '23503';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.residents WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.payment_cycles WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.payments WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.activity_logs WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.subscription_payment_submissions WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.subscription_cashfree_orders WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.subscription_reminder_deliveries WHERE hostel_id = OLD.id)
+     OR EXISTS (SELECT 1 FROM public.join_requests WHERE hostel_id = OLD.id)
+     OR EXISTS (
+       SELECT 1 FROM public.hostel_subscription_agreements a
+       JOIN public.hostel_subscription_agreement_revisions r ON r.agreement_id = a.id
+       WHERE a.hostel_id = OLD.id
+     )
+     OR EXISTS (
+       SELECT 1 FROM public.subscription_admin_audit audit_row
+       WHERE audit_row.entity_id = OLD.id
+          OR audit_row.entity_id IN (
+            SELECT s.id FROM public.hostel_subscriptions s WHERE s.hostel_id = OLD.id
+          )
+     )
+     OR EXISTS (
+       SELECT 1 FROM public.hostel_subscriptions s
+       WHERE s.hostel_id = OLD.id
+         AND (
+           s.status NOT IN ('trialing', 'expired')
+           OR s.current_period_start IS NOT NULL
+           OR s.current_period_end IS NOT NULL
+           OR s.billing_period IS NOT NULL
+           OR s.billing_period_months IS NOT NULL
+           OR s.effective_amount_inr IS NOT NULL
+           OR s.recurring_amount_inr IS NOT NULL
+           OR s.suspended_at IS NOT NULL
+           OR s.cancelled_at IS NOT NULL
+         )
+     ) THEN
+    RAISE EXCEPTION 'Hostel has resident, payment, subscription, or audit history and cannot be deleted.'
+      USING ERRCODE = '23503';
+  END IF;
+
+  -- Only a non-commercial trial row may disappear with an otherwise empty hostel.
+  DELETE FROM public.hostel_subscriptions WHERE hostel_id = OLD.id;
+  RETURN OLD;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.guard_hostel_delete_with_history() FROM PUBLIC, anon, authenticated, service_role;
+
 ALTER TABLE public.subscription_cashfree_orders DROP CONSTRAINT IF EXISTS subscription_cashfree_orders_plan_id_fkey;
 ALTER TABLE public.hostel_subscription_agreement_revisions DROP CONSTRAINT IF EXISTS hostel_subscription_agreement_revisions_plan_id_fkey;
 ALTER TABLE public.hostel_subscriptions DROP CONSTRAINT IF EXISTS hostel_subscriptions_plan_id_fkey;
@@ -23,6 +130,73 @@ DROP FUNCTION IF EXISTS public.submit_subscription_payment(uuid, text, date);
 DROP FUNCTION IF EXISTS public.admin_review_subscription_payment(uuid, boolean, text);
 DROP FUNCTION IF EXISTS public.admin_list_subscription_payments();
 DROP FUNCTION IF EXISTS public.admin_upsert_subscription_plan(text, integer, integer, integer, integer, uuid);
+
+-- Keep the already-deployed planless reservation RPC working after its
+-- temporary NOT NULL plan_name_snapshot column is removed.
+CREATE OR REPLACE FUNCTION public.reserve_subscription_cashfree_order_priced(
+  p_hostel_id uuid,
+  p_request_key uuid
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_hostel public.hostels%ROWTYPE;
+  v_subscription public.hostel_subscriptions%ROWTYPE;
+  v_order public.subscription_cashfree_orders%ROWTYPE;
+  v_quote jsonb;
+  v_months integer;
+  v_amount_paise bigint;
+  v_discount_paise bigint;
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.user_owns_hostel(p_hostel_id) THEN
+    RAISE EXCEPTION 'Access denied.' USING ERRCODE = '42501';
+  END IF;
+  IF p_request_key IS NULL THEN RAISE EXCEPTION 'A request key is required.' USING ERRCODE = '22023'; END IF;
+  SELECT * INTO v_hostel FROM public.hostels WHERE id = p_hostel_id FOR UPDATE;
+  SELECT * INTO v_subscription FROM public.hostel_subscriptions WHERE hostel_id = p_hostel_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Subscription not initialized.'; END IF;
+
+  SELECT * INTO v_order FROM public.subscription_cashfree_orders
+    WHERE hostel_id = p_hostel_id AND request_key = p_request_key;
+  IF FOUND THEN RETURN v_order.id; END IF;
+  SELECT * INTO v_order FROM public.subscription_cashfree_orders
+    WHERE hostel_id = p_hostel_id AND status = 'pending'
+    ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
+  IF FOUND THEN RETURN v_order.id; END IF;
+
+  IF NOT public.subscription_cashfree_renewal_window_open(
+    v_subscription.status, v_subscription.current_period_end, now()
+  ) THEN
+    RAISE EXCEPTION 'Subscription renewal is not available yet. Renewal opens during the final 3 Asia/Kolkata calendar days.'
+      USING ERRCODE = 'P3R01';
+  END IF;
+  v_quote := public.quote_hostel_subscription_price(p_hostel_id);
+  v_amount_paise := (v_quote->>'total_paise')::bigint;
+  v_discount_paise := coalesce((v_quote->>'discount_amount_paise')::bigint, 0);
+  v_months := (v_quote->>'billing_months')::integer;
+  IF v_amount_paise < 1 OR v_amount_paise > 214748364700 OR v_months NOT BETWEEN 1 AND 12 THEN
+    RAISE EXCEPTION 'The subscription quote is outside supported payment bounds.' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.subscription_cashfree_orders(
+    hostel_id, subscription_id, agreement_revision_id, owner_id,
+    hostel_name_snapshot, request_key, cashfree_order_id, amount_inr, amount_paise,
+    currency, billing_days, billing_period, billing_months,
+    discount_amount_inr, discount_amount_paise, pricing_snapshot
+  ) VALUES (
+    p_hostel_id, v_subscription.id, (v_quote->>'agreement_revision_id')::uuid, auth.uid(),
+    v_hostel.name, p_request_key, 'hrsub_' || replace(gen_random_uuid()::text, '-', ''),
+    v_amount_paise::numeric / 100, v_amount_paise, 'INR', v_months * 30,
+    v_quote->>'billing_period', v_months, v_discount_paise::numeric / 100,
+    v_discount_paise, v_quote->'snapshot'
+  ) RETURNING id INTO v_order.id;
+  RETURN v_order.id;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.reserve_subscription_cashfree_order_priced(uuid, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.reserve_subscription_cashfree_order_priced(uuid, uuid) TO authenticated;
 
 ALTER TABLE public.hostel_subscriptions
   DROP COLUMN IF EXISTS plan_id,

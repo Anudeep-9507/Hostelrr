@@ -3,7 +3,7 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 import { isNativeApplication } from './appUrls';
 import { mapSubscriptionExpiryReminder } from './subscriptionReminder';
 import { Floor, Room, Bed, Resident, JoinRequest } from '../data/mock';
-import { addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
+import { addDaysToDateOnly, addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, formatDate, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
 
 const IST_TIME_ZONE = 'Asia/Kolkata';
 const IST_OFFSET_LABEL = '+05:30';
@@ -454,6 +454,17 @@ export async function fetchHostelData(userId: string) {
       bedId: r.bed_id || '',
       joinDate: r.join_date || '',
       monthlyRent: r.monthly_rent || 0,
+      rentChangePreviousAmount: r.rent_change_previous_amount ?? undefined,
+      rentChangeEffectiveDate: r.rent_change_effective_date || undefined,
+      currentCycleAmount: (() => {
+        const currentCycle = resCycles
+          .filter((cycle: any) =>
+            String(cycle.cycle_start).slice(0, 10) <= today &&
+            String(cycle.cycle_end).slice(0, 10) >= today
+          )
+          .sort((a: any, b: any) => String(b.cycle_start).localeCompare(String(a.cycle_start)))[0];
+        return currentCycle ? Number(currentCycle.total_amount) || 0 : Number(r.monthly_rent) || 0;
+      })(),
       paymentStatus,
       pendingDueToday: hasPendingDueToday,
       dueAmount,
@@ -608,12 +619,6 @@ export async function fetchHostelData(userId: string) {
     };
     const details: string[] = [];
     const formatAmount = (amount: any) => amount != null ? `₹${Number(amount).toLocaleString('en-IN')}` : '';
-    const formatDate = (date: any) => {
-      if (!date) return '';
-      const parsed = new Date(String(date).length === 10 ? `${date}T00:00:00` : date);
-      return Number.isNaN(parsed.getTime()) ? String(date) : parsed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-    };
-
     if (a.action === 'resident_added') {
       const residentName = m.name || m.resident_name || 'Resident';
       text = `New resident added: ${residentName}`;
@@ -1120,7 +1125,7 @@ export async function createHostelSubscriptionPayment(hostelId: string, requestK
   }
   if (error) throw error;
   if (data?.error) throw new Error(data.error);
-  return data as { paymentSessionId: string; cashfreeOrderId: string; amountInr: number; currency: string; status: string; pricing?: any };
+  return data as { paymentSessionId: string; cashfreeOrderId: string; amountInr: number; currency: string; status: string; cashfreeEnvironment: 'sandbox' | 'production'; pricing?: any };
 }
 
 export async function verifyHostelSubscriptionPayment(cashfreeOrderId: string) {
@@ -1165,13 +1170,47 @@ export async function editResidentDb(residentId: string, updatedData: any) {
   // Get resident data to fetch hostel_id for activity logging
   const { data: residentData, error: fetchError } = await supabase
     .from('residents')
-    .select('hostel_id, name, security_deposit, status')
+    .select('hostel_id, name, security_deposit, status, monthly_rent')
     .eq('id', residentId)
     .single();
   
   if (fetchError) throw fetchError;
   if (!residentData) throw new Error('Resident not found');
   if (residentData.status === 'reserved') updatePayload.vacating_date = null;
+
+  const rentChanged = updatedData.monthlyRent !== undefined &&
+    Number(updatedData.monthlyRent) !== Number(residentData.monthly_rent);
+  const today = getTodayIST();
+  if (rentChanged) {
+    const { data: futureCycles, error: futureCyclesReadError } = await supabase
+      .from('payment_cycles')
+      .select('cycle_start')
+      .eq('resident_id', residentId)
+      .gt('cycle_start', today)
+      .eq('status', 'pending')
+      .eq('paid_amount', 0)
+      .order('cycle_start', { ascending: true })
+      .limit(1);
+    if (futureCyclesReadError) throw futureCyclesReadError;
+
+    let effectiveDate = futureCycles?.[0]?.cycle_start || null;
+    if (!effectiveDate) {
+      const { data: currentCycle, error: currentCycleError } = await supabase
+        .from('payment_cycles')
+        .select('cycle_end')
+        .eq('resident_id', residentId)
+        .lte('cycle_start', today)
+        .gte('cycle_end', today)
+        .order('cycle_start', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (currentCycleError) throw currentCycleError;
+      if (currentCycle?.cycle_end) effectiveDate = addDaysToDateOnly(currentCycle.cycle_end, 1);
+    }
+
+    updatePayload.rent_change_previous_amount = Number(residentData.monthly_rent) || 0;
+    updatePayload.rent_change_effective_date = effectiveDate;
+  }
 
   const { data, error } = await supabase
     .from('residents')
@@ -1180,6 +1219,20 @@ export async function editResidentDb(residentId: string, updatedData: any) {
     .select()
     .single();
   if (error) throw error;
+
+  // Payment cycles are pre-generated ahead of time. Refresh only future,
+  // untouched cycles so the updated rent takes effect on the next billing
+  // period without changing an active invoice or any recorded payments.
+  if (rentChanged) {
+    const { error: futureCyclesError } = await supabase
+      .from('payment_cycles')
+      .update({ total_amount: updatedData.monthlyRent })
+      .eq('resident_id', residentId)
+      .gt('cycle_start', today)
+      .eq('status', 'pending')
+      .eq('paid_amount', 0);
+    if (futureCyclesError) throw futureCyclesError;
+  }
 
   // Log activity if security deposit was marked as paid
   if (updatedData.isDepositPaid === true) {

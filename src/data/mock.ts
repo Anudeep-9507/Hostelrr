@@ -38,6 +38,9 @@ export interface Resident {
   emergencyPhone?: string;
   aadhar?: string;
   monthlyRent?: number;
+  currentCycleAmount?: number;
+  rentChangePreviousAmount?: number;
+  rentChangeEffectiveDate?: string;
   stayTime?: string | number;
   paymentHistory?: { id: string | number; date: string; recordedAt?: string; amount: number; status: string; method?: 'UPI' | 'Cash'; title?: string }[];
   securityDeposit?: number;

@@ -8,6 +8,21 @@ type CashfreeInstance = {
   checkout(options: { paymentSessionId: string; redirectTarget: '_self' }): Promise<CashfreeCheckoutResult>;
 };
 
+export type CashfreeSdkMode = 'sandbox' | 'production';
+
+export function resolveCashfreeSdkMode(configuredMode: unknown): CashfreeSdkMode {
+  if (configuredMode !== 'sandbox' && configuredMode !== 'production') {
+    throw new Error('Cashfree checkout environment is not configured.');
+  }
+  return configuredMode;
+}
+
+export function assertCashfreeEnvironmentMatch(frontendMode: unknown, backendMode: unknown) {
+  if (resolveCashfreeSdkMode(frontendMode) !== resolveCashfreeSdkMode(backendMode)) {
+    throw new Error('Cashfree checkout and payment server environments do not match.');
+  }
+}
+
 declare global {
   interface Window {
     Cashfree?: (options: { mode: 'sandbox' | 'production' }) => CashfreeInstance;
@@ -40,10 +55,12 @@ async function loadCashfreeSdk() {
   await sdkLoad;
 }
 
-export async function openCashfreeHostedCheckout(paymentSessionId: string) {
+export async function openCashfreeHostedCheckout(paymentSessionId: string, backendEnvironment: unknown) {
+  const mode = resolveCashfreeSdkMode(import.meta.env.VITE_CASHFREE_ENV);
+  assertCashfreeEnvironmentMatch(mode, backendEnvironment);
   await loadCashfreeSdk();
   if (!window.Cashfree) throw new Error('Cashfree checkout is unavailable.');
-  cashfreeInstance ??= window.Cashfree({ mode: 'sandbox' });
+  cashfreeInstance ??= window.Cashfree({ mode });
   const result = await cashfreeInstance.checkout({ paymentSessionId, redirectTarget: '_self' });
   return result;
 }

@@ -1,5 +1,9 @@
-import { createClient, type User } from 'https://esm.sh/@supabase/supabase-js@2';
-import { cashfreeRupeesToPaise } from './cashfree.ts';
+import { createClient, type User } from 'https://esm.sh/@supabase/supabase-js@2.105.3';
+import {
+  cashfreeOrderPaymentPath, cashfreeOrderPaymentsPath, cashfreeRequest, cashfreeRupeesToPaise,
+  type CashfreeOrder,
+} from './cashfree.ts';
+import { cashfreePaymentAttemptMatches } from './cashfreeWebhook.ts';
 
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -68,25 +72,46 @@ export type PaymentOrder = {
   order_expiry_time: string | null;
 };
 
-export async function confirmVerifiedOrder(serviceClient: ReturnType<typeof createClient>, payment: Pick<PaymentOrder, 'id' | 'cashfree_order_id' | 'currency' | 'amount_inr' | 'amount_paise'>, order: {
-  order_id?: string; order_status?: string; order_amount?: number; order_currency?: string;
-}, cfPaymentId?: string | number | null) {
+type CashfreePaymentAttempt = {
+  cf_payment_id?: string | number;
+  order_id?: string;
+  payment_status?: string;
+};
+
+export async function findVerifiedSuccessfulPaymentAttempt(payment: Pick<PaymentOrder,
+  'cashfree_order_id' | 'currency' | 'amount_inr' | 'amount_paise'>, order: CashfreeOrder) {
   if (order.order_id !== payment.cashfree_order_id) throw new Error('Cashfree order identifier does not match the reserved payment.');
   if (order.order_status !== 'PAID') return { status: normalizedOrderStatus(order.order_status), extended: false };
-  if (typeof order.order_amount !== 'number' || order.order_currency !== payment.currency) {
-    throw new Error('Cashfree order amount or currency is missing or invalid.');
-  }
-  const providerPaise = cashfreeRupeesToPaise(order.order_amount);
   const reservedPaise = 'amount_paise' in payment && payment.amount_paise != null
     ? payment.amount_paise
     : cashfreeRupeesToPaise(payment.amount_inr);
-  if (providerPaise == null || reservedPaise == null || providerPaise !== reservedPaise) {
-    throw new Error('Cashfree order amount does not match the reserved payment.');
+  if (reservedPaise == null) throw new Error('Reserved Cashfree order amount is invalid.');
+
+  const attempts = await cashfreeRequest<CashfreePaymentAttempt[]>(cashfreeOrderPaymentsPath(payment.cashfree_order_id), 'GET');
+  if (!Array.isArray(attempts)) throw new Error('Cashfree payment attempts could not be verified.');
+  for (const summary of attempts) {
+    if (summary.payment_status !== 'SUCCESS' || summary.cf_payment_id == null) continue;
+    const attempt = await cashfreeRequest<CashfreePaymentAttempt & {
+      order_amount?: number; payment_amount?: number; payment_currency?: string;
+    }>(cashfreeOrderPaymentPath(payment.cashfree_order_id, summary.cf_payment_id), 'GET');
+    if (cashfreePaymentAttemptMatches({
+      reserved: { orderId: payment.cashfree_order_id, amountPaise: reservedPaise, currency: payment.currency },
+      eventPaymentId: summary.cf_payment_id,
+      attempt,
+      order,
+    })) return { attempt, status: 'paid' as const, extended: false };
   }
+  return { status: 'pending' as const, extended: false };
+}
+
+export async function confirmVerifiedOrder(serviceClient: ReturnType<typeof createClient>, payment: Pick<PaymentOrder, 'id' | 'cashfree_order_id' | 'currency' | 'amount_inr' | 'amount_paise'>, order: CashfreeOrder) {
+  const verified = await findVerifiedSuccessfulPaymentAttempt(payment, order);
+  if (verified.status !== 'paid' || !verified.attempt || typeof order.order_amount !== 'number'
+    || order.order_currency !== payment.currency) return verified;
   const { data, error } = await serviceClient.rpc('confirm_subscription_cashfree_payment', {
     p_payment_id: payment.id,
     p_cashfree_order_id: payment.cashfree_order_id,
-    p_cf_payment_id: cfPaymentId == null ? null : String(cfPaymentId),
+    p_cf_payment_id: String(verified.attempt.cf_payment_id),
     p_order_amount: order.order_amount,
     p_order_currency: order.order_currency,
   });

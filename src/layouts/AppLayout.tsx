@@ -21,7 +21,8 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { addDaysToDateOnly, cn, getNamesFromIds, getTodayIST, isResidentReserved } from '../lib/utils';
-import { unregisterAndroidPushDevice } from '../lib/nativePush';
+import { subscriptionDaysUntilExpiryIst } from '../lib/subscriptionPricing';
+import { logoutCurrentSession } from '../lib/logout';
 import AddResidentModal from '../components/AddResidentModal';
 import QRCodeModal from '../components/QRCodeModal';
 import ContactSupportModal from '../components/ContactSupportModal';
@@ -46,9 +47,24 @@ export default function AppLayout() {
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isSubscriptionAccessModalOpen, setIsSubscriptionAccessModalOpen] = useState(false);
+  const [isTrialEndingModalOpen, setIsTrialEndingModalOpen] = useState(false);
+  const trialPromptShownForHostel = React.useRef<string | null>(null);
   const subscriptionReadOnly = !isDemoMode && Boolean(subscriptionOverview) && subscriptionOverview.writable === false;
   const subscriptionManagementPage = location.pathname === ROUTES.subscription.path || location.pathname === ROUTES.adminSubscriptions.path;
   const promptSubscriptionRenewal = () => setIsSubscriptionAccessModalOpen(true);
+
+  React.useEffect(() => {
+    const hostelId = hostelProfile?.id;
+    const subscription = subscriptionOverview?.subscription;
+    if (isDataLoading || isDemoMode || !hostelId || trialPromptShownForHostel.current === hostelId) return;
+    const daysUntilTrialEnd = subscription?.status === 'trialing'
+      ? subscriptionDaysUntilExpiryIst(subscription.trial_ends_at)
+      : null;
+    if (daysUntilTrialEnd !== null && daysUntilTrialEnd >= 0 && daysUntilTrialEnd <= 3) {
+      trialPromptShownForHostel.current = hostelId;
+      setIsTrialEndingModalOpen(true);
+    }
+  }, [isDataLoading, isDemoMode, hostelProfile?.id, subscriptionOverview]);
 
   const getSeenActivityStorageKey = () => `hostelrr_seen_activity_ids:${hostelProfile?.id || 'default'}`;
 
@@ -223,6 +239,18 @@ export default function AppLayout() {
 
   // Derive active tab from current route
   const activeTab = ROUTE_TO_TAB[location.pathname] || 'dashboard';
+
+  const previousPathname = React.useRef(location.pathname);
+  React.useEffect(() => {
+    const isEnteringSubscription =
+      location.pathname === ROUTES.subscription.path &&
+      previousPathname.current !== ROUTES.subscription.path;
+    previousPathname.current = location.pathname;
+
+    if (isEnteringSubscription) {
+      window.location.reload();
+    }
+  }, [location.pathname]);
 
   React.useEffect(() => {
     const handleOpenAddModal = (e: any) => {
@@ -485,14 +513,12 @@ export default function AppLayout() {
                 <button
                   onClick={async () => {
                     try {
-                      await unregisterAndroidPushDevice();
-                      const { error } = await supabase.auth.signOut();
-                      if (error) throw error;
+                      await logoutCurrentSession();
                       toast.success('Logged out.');
                       navigate(ROUTES.login.path, { replace: true });
                     } catch (error) {
-                      console.error('Logout push cleanup failed:', error);
-                      toast.error('Could not securely unregister this device. Check your connection and try again.');
+                      console.error('Could not clear the local authentication session:', error);
+                      toast.error('Could not clear this device’s authentication session. Please try again.');
                     }
                   }}
                   className="w-full flex items-center gap-3 px-4 py-3 text-red-600 hover:bg-red-50 transition-colors font-semibold text-sm"
@@ -800,6 +826,20 @@ export default function AppLayout() {
           setIsSubscriptionAccessModalOpen(false);
           openSupportModal();
         }}
+      />
+      <SubscriptionAccessModal
+        isOpen={isTrialEndingModalOpen}
+        onClose={() => setIsTrialEndingModalOpen(false)}
+        onRenew={() => {
+          setIsTrialEndingModalOpen(false);
+          navigate(ROUTES.subscription.path);
+        }}
+        onHelp={() => {
+          setIsTrialEndingModalOpen(false);
+          openSupportModal();
+        }}
+        variant="trial-ending"
+        trialEndsAt={subscriptionOverview?.subscription?.trial_ends_at}
       />
       <Toaster position="top-right" richColors expand={true} visibleToasts={9} closeButton />
     </div>

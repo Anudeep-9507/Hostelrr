@@ -106,9 +106,10 @@ test('paise pricing covers fractional bed rates, charges, percentage rounding, a
 
 test('Cashfree verification and webhook use the same amount validation path', () => {
   assert.match(cashfreeVerify, /confirmVerifiedOrder\(serviceClient, payment, order\)/);
-  assert.match(cashfreeWebhook, /confirmVerifiedOrder\(db, payment, order/);
+  assert.match(cashfreeWebhook, /cashfreePaymentAttemptMatches/);
+  assert.match(cashfreeWebhook, /confirm_subscription_cashfree_payment_from_webhook/);
   assert.match(cashfreeWebhook, /cashfreeRupeesToPaise\(orderAmount\)/);
-  assert.match(cashfreeWebhook, /providerPaise !== reservedPaise/);
+  assert.match(cashfreeWebhook, /payloadPaise !== reservedPaise/);
 });
 
 test('INR scale migration is exact for the existing integer-valued amount columns', () => {

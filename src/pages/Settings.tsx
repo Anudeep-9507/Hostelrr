@@ -30,7 +30,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../supabaseClient';
-import { unregisterAndroidPushDevice } from '../lib/nativePush';
+import { logoutCurrentSession } from '../lib/logout';
 import { downloadFile } from '../lib/downloadFile';
 import { cn, getNamesFromIds } from '../lib/utils';
 import { DEFAULT_RENT_REMINDER_TEMPLATE, getEditableReminderTemplate, getReminderSignature } from '../lib/reminderTemplate';
@@ -89,6 +89,7 @@ export default function Settings() {
   const { hostelProfile, updateHostelProfile, showBedLayout, setShowBedLayout, session, residents, pastResidents, joinRequests, floors, openSupportModal } = useApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>('hostel');
   const [isSaving, setIsSaving] = useState(false);
+  const [isHostelDetailsDirty, setIsHostelDetailsDirty] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -118,14 +119,56 @@ export default function Settings() {
     })) : []);
   }, [hostelProfile?.id, hostelProfile?.reminderTemplate, hostelProfile?.upiPaymentLinksEnabled, hostelProfile?.upiAccounts]);
 
+  useEffect(() => {
+    setIsHostelDetailsDirty(false);
+  }, [
+    hostelProfile?.id,
+    hostelProfile?.hostelName,
+    hostelProfile?.ownerName,
+    hostelProfile?.phone,
+    hostelProfile?.city,
+    hostelProfile?.state,
+    hostelProfile?.country,
+    hostelProfile?.pincode,
+  ]);
+
+  const normalizePhone = (value: FormDataEntryValue | null) => {
+    const digits = String(value ?? '').replace(/\D/g, '');
+    return digits.length > 10 ? digits.slice(-10) : digits;
+  };
+
+  const normalizeUpiAccounts = (accounts: UpiAccount[]) => accounts.map(account => ({
+    upiId: account.upiId.trim(),
+    displayName: account.displayName.trim(),
+    isPrimary: account.isPrimary,
+  }));
+  const savedUpiAccounts: UpiAccount[] = Array.isArray(hostelProfile?.upiAccounts)
+    ? hostelProfile.upiAccounts.map((account: any) => ({
+      upiId: String(account?.upiId || ''),
+      displayName: String(account?.displayName || ''),
+      isPrimary: account?.isPrimary === true,
+    }))
+    : [];
+  const hasUpiSettingsChanges = upiPaymentLinksEnabled !== (hostelProfile?.upiPaymentLinksEnabled === true)
+    || JSON.stringify(normalizeUpiAccounts(upiAccounts)) !== JSON.stringify(normalizeUpiAccounts(savedUpiAccounts));
+  const hasReminderTemplateChanges = reminderTemplate.trimEnd() !== templateBeforeEdit.trimEnd();
+
+  const hasHostelDetailsChanges = (form: HTMLFormElement) => {
+    const formData = new FormData(form);
+    return String(formData.get('hostelName') || '') !== String(hostelProfile?.hostelName || 'My Hostel')
+      || String(formData.get('ownerName') || '') !== String(hostelProfile?.ownerName || 'Hostel Owner')
+      || normalizePhone(formData.get('phone')) !== inputPhone(hostelProfile?.phone)
+      || String(formData.get('city') || '') !== String(hostelProfile?.city || '')
+      || String(formData.get('state') || '') !== String(hostelProfile?.state || '')
+      || String(formData.get('country') || '') !== String(hostelProfile?.country || 'India')
+      || String(formData.get('pincode') || '') !== String(hostelProfile?.pincode || '');
+  };
+
   const handleSaveHostelDetails = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSaving || !hasHostelDetailsChanges(e.currentTarget)) return;
     setIsSaving(true);
     const formData = new FormData(e.currentTarget);
-    const normalizePhone = (value: FormDataEntryValue | null) => {
-      const digits = String(value ?? '').replace(/\D/g, '');
-      return digits.length > 10 ? digits.slice(-10) : digits;
-    };
     updateHostelProfile({
       ...hostelProfile,
       hostelName: formData.get('hostelName'),
@@ -138,11 +181,13 @@ export default function Settings() {
     });
     setTimeout(() => {
       setIsSaving(false);
+      setIsHostelDetailsDirty(false);
       toast.success('Hostel details saved', { duration: 3000 });
     }, 800);
   };
 
   const handleSaveReminderSettings = async () => {
+    if (isSaving || !hasReminderTemplateChanges) return false;
     setIsSaving(true);
     try {
       const signature = getReminderSignature(hostelProfile?.reminderTemplate);
@@ -160,11 +205,8 @@ export default function Settings() {
   };
 
   const handleSaveUpiSettings = async () => {
-    const accounts = upiAccounts.map(account => ({
-      ...account,
-      upiId: account.upiId.trim(),
-      displayName: account.displayName.trim(),
-    }));
+    if (isSaving || !hasUpiSettingsChanges) return;
+    const accounts = normalizeUpiAccounts(upiAccounts);
     if (upiPaymentLinksEnabled && accounts.length === 0) {
       toast.error('Add a UPI ID before enabling payment links.');
       return;
@@ -217,10 +259,7 @@ export default function Settings() {
       toast.error('Please verify current password first');
       return;
     }
-    if (!newPassword || !confirmPassword) {
-      toast.error('Please fill in new password fields');
-      return;
-    }
+    if (!newPassword || !confirmPassword) return;
     if (newPassword !== confirmPassword) {
       toast.error('Passwords do not match');
       return;
@@ -401,15 +440,13 @@ export default function Settings() {
 
   const confirmLogout = async () => {
     try {
-      await unregisterAndroidPushDevice();
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
+      await logoutCurrentSession();
       setShowLogoutModal(false);
       toast.success('Logged out.');
       navigate(ROUTES.login.path, { replace: true });
     } catch (error) {
-      console.error('Logout push cleanup failed:', error);
-      toast.error('Could not securely unregister this device. Check your connection and try again.');
+      console.error('Could not clear the local authentication session:', error);
+      toast.error('Could not clear this device’s authentication session. Please try again.');
     }
   };
 
@@ -470,7 +507,7 @@ export default function Settings() {
           </div>
           <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:gap-3 sm:p-6">
             <button onClick={handleCloseEditTemplate} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-extrabold text-slate-700 hover:bg-slate-50 sm:w-auto">Cancel</button>
-            <button onClick={() => void handleSaveReminderSettings()} disabled={isSaving} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white disabled:opacity-50 sm:w-auto"><Save size={16} /> {isSaving ? 'Saving…' : 'Save template'}</button>
+            <button onClick={() => void handleSaveReminderSettings()} disabled={isSaving || !hasReminderTemplateChanges} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"><Save size={16} /> {isSaving ? 'Saving…' : 'Save template'}</button>
           </div>
         </motion.div>
       </motion.div>
@@ -483,7 +520,7 @@ export default function Settings() {
       return (
         <motion.section key="hostel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_20px_60px_-32px_rgba(15,23,42,0.28)]">
           <SectionHeader icon={Building2} eyebrow="Workspace identity" title="Hostel profile" description="Keep the details your residents see accurate and up to date." />
-          <form onSubmit={handleSaveHostelDetails} className="space-y-7 p-5 sm:p-7">
+          <form onSubmit={handleSaveHostelDetails} onChange={(event) => setIsHostelDetailsDirty(hasHostelDetailsChanges(event.currentTarget))} className="space-y-7 p-5 sm:p-7">
             <div className="grid gap-5 md:grid-cols-2">
               <Field label="Hostel name"><input name="hostelName" defaultValue={hostelProfile?.hostelName || 'My Hostel'} className={fieldClassName} /></Field>
               <Field label="Owner name"><input name="ownerName" defaultValue={hostelProfile?.ownerName || 'Hostel Owner'} className={fieldClassName} /></Field>
@@ -509,7 +546,7 @@ export default function Settings() {
               <Field label="PIN code"><input name="pincode" defaultValue={hostelProfile?.pincode || ''} className={fieldClassName} /></Field>
             </div>
             <div className="flex flex-col justify-between gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
-              <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 transition hover:bg-[#104bc9]"><Save size={16} /> Save changes</button>
+              <button type="submit" disabled={isSaving || !isHostelDetailsDirty} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 transition hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50"><Save size={16} /> Save changes</button>
             </div>
           </form>
         </motion.section>
@@ -581,7 +618,7 @@ export default function Settings() {
                 <button type="button" onClick={() => setUpiAccounts(current => [...current, { upiId: '', displayName: '', isPrimary: current.length === 0 }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"><Plus size={15} /> Add UPI ID</button>
               </div>}
               <div className="flex justify-end border-t border-slate-100 pt-4">
-                <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
+                <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving || !hasUpiSettingsChanges} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
               </div>
             </div>
           </div>
@@ -598,7 +635,7 @@ export default function Settings() {
               <Field label="Current password"><div className="flex flex-col gap-2 sm:flex-row"><input type="password" value={currentPassword} onChange={(e) => { setCurrentPassword(e.target.value); setIsCurrentPasswordVerified(false); }} disabled={isCurrentPasswordVerified} placeholder="Enter your current password" className={cn(fieldClassName, 'sm:flex-1')} /><button type="button" onClick={handleVerifyCurrentPassword} disabled={isVerifyingPassword || isCurrentPasswordVerified || !currentPassword} className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-100 px-5 py-3 text-sm font-extrabold text-slate-700 hover:bg-slate-200 disabled:opacity-50">{isVerifyingPassword ? <Loader2 size={16} className="animate-spin" /> : isCurrentPasswordVerified ? <><Check size={16} className="text-emerald-600" /> Verified</> : 'Verify'}</button></div></Field>
               <AnimatePresence>{isCurrentPasswordVerified && <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-5"><Field label="New password"><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 6 characters" className={fieldClassName} /></Field><Field label="Confirm new password"><input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Repeat your new password" className={fieldClassName} /></Field></motion.div>}</AnimatePresence>
             </div>
-            <div className="flex flex-col gap-3 border-t border-slate-100 pt-6 sm:flex-row"><button type="button" onClick={handlePasswordChange} disabled={isChangingPassword || !isCurrentPasswordVerified} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50">{isChangingPassword && <Loader2 size={16} className="animate-spin" />}{isChangingPassword ? 'Updating...' : 'Change password'}</button><button onClick={() => setShowLogoutModal(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-5 py-3 text-sm font-extrabold text-rose-600 hover:bg-rose-100"><LogOut size={16} /> Log out account</button></div>
+            <div className="flex flex-col gap-3 border-t border-slate-100 pt-6 sm:flex-row"><button type="button" onClick={handlePasswordChange} disabled={isChangingPassword || !isCurrentPasswordVerified || !newPassword || !confirmPassword} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50">{isChangingPassword && <Loader2 size={16} className="animate-spin" />}{isChangingPassword ? 'Updating...' : 'Change password'}</button><button onClick={() => setShowLogoutModal(true)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-5 py-3 text-sm font-extrabold text-rose-600 hover:bg-rose-100"><LogOut size={16} /> Log out account</button></div>
           </div>
         </motion.section>
       );

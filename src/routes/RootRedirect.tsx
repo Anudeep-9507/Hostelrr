@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { ROUTES } from './routes';
-import { Loader2 } from 'lucide-react';
+import PageLoader from '../components/PageLoader';
 import LandingPage from '../pages/LandingPage';
 
 /**
@@ -14,11 +14,7 @@ export default function RootRedirect() {
   const { session, authLoading } = useApp();
 
   if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (session) {

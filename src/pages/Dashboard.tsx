@@ -365,7 +365,10 @@ export default function Dashboard() {
   );
   const totalDueAmount = getAllPendingPaymentAmount(residents, floors);
   const thisMonthRevenue = Number(dashboardStats?.collected_this_month || 0);
-  const expectedMonthlyRevenue = activeResidents.reduce((total, resident) => total + (resident.monthlyRent || 0), 0);
+  const expectedMonthlyRevenue = activeResidents.reduce(
+    (total, resident) => total + (resident.currentCycleAmount ?? resident.monthlyRent ?? 0),
+    0,
+  );
   const today = getTodayIST();
   const currentMonth = today.slice(0, 7);
 
@@ -399,7 +402,7 @@ export default function Dashboard() {
   const collectsSecurityDeposit = Boolean(hostelProfile?.collectSecurityDeposit ?? defaultSecurityDeposit > 0);
   const occupiedResidentsCount = occupiedBeds;
   const expectedTotalSecurityDeposit = occupiedResidentsCount * defaultSecurityDeposit;
-  const finalExpectedRevenue = expectedMonthlyRevenue + (collectsSecurityDeposit ? expectedTotalSecurityDeposit : 0);
+  const finalExpectedRevenue = expectedMonthlyRevenue;
 
   const pieData = totalBeds === 0 ? [
     { name: 'Empty', value: 1, color: '#e5e7eb' }
@@ -512,7 +515,7 @@ export default function Dashboard() {
             trend={
               <div className="space-y-1">
                 <div className="flex min-w-0 items-center gap-1">
-                  <span>Expected: ₹{expectedMonthlyRevenue.toLocaleString('en-IN')}</span>
+                  <span>Exp: ₹{expectedMonthlyRevenue.toLocaleString('en-IN')}</span>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -564,7 +567,7 @@ export default function Dashboard() {
                   </div>
                   <h3 className="text-lg font-bold">Rent Projections</h3>
                 </div>
-                <p className="text-blue-100 text-sm">Monthly expected rent overview</p>
+                <p className="text-blue-100 text-sm">Expected rent for the current billing month</p>
               </div>
 
               <div className="p-6 space-y-5">
@@ -575,8 +578,8 @@ export default function Dashboard() {
                         <IndianRupee className="w-5 h-5" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-tight">Monthly Rent</p>
-                        <p className="text-sm font-medium text-gray-400">Fixed monthly income</p>
+                        <p className="text-xs font-bold text-gray-500 uppercase tracking-tight">This Month’s Rent</p>
+                        <p className="text-sm font-medium text-gray-400">Scheduled for current billing cycles</p>
                       </div>
                     </div>
                     <span className="text-lg font-bold text-gray-900">₹{expectedMonthlyRevenue.toLocaleString('en-IN')}</span>
@@ -602,7 +605,7 @@ export default function Dashboard() {
                       <span className="text-sm font-bold text-emerald-800 uppercase tracking-wider">Total Expected</span>
                       <span className="text-2xl font-black text-emerald-700">₹{finalExpectedRevenue.toLocaleString('en-IN')}</span>
                     </div>
-                    <p className="text-xs text-emerald-600/80 font-medium">{collectsSecurityDeposit ? 'Sum of live rent and security deposit' : 'Expected monthly rent'}</p>
+                    <p className="text-xs text-emerald-600/80 font-medium">Expected rent for this month; deposits are excluded</p>
                   </div>
                 </div>
 

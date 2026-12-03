@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const migration = await readFile(new URL('../supabase/migrations/20261201130000_single_hostel_subscription_agreement.sql', import.meta.url), 'utf8');
-const cleanup = await readFile(new URL('../supabase/migrations/20261201140000_single_hostel_subscription_agreement_cleanup.sql', import.meta.url), 'utf8');
+const migration = await readFile(new URL('../supabase/migrations/20261202041946_single_hostel_subscription_agreement.sql', import.meta.url), 'utf8');
+const cleanup = await readFile(new URL('../supabase/migrations/20261202045541_single_hostel_subscription_agreement_cleanup.sql', import.meta.url), 'utf8');
 const normalized = migration.toLowerCase().replace(/\s+/g, '');
 const allMigrations = `${migration}\n${cleanup}`;
 
@@ -47,6 +47,46 @@ test('cleanup replaces agreement save before removing revision plan columns', ()
   assert.ok(saveEnd > saveStart);
   assert.doesNotMatch(cleanup.slice(saveStart, saveEnd), /plan_id|plan_name_snapshot|subscription_plans/i);
   assert.match(migration, /plan_name_snapshot,request_key/);
+});
+
+test('cleanup keeps hostel deletion protections without retired plan dependencies', () => {
+  const start = cleanup.indexOf('CREATE OR REPLACE FUNCTION public.guard_hostel_delete_with_history');
+  const end = cleanup.indexOf('$function$;', start);
+  const droppedPlanReferences = /subscription_discounts|hostel_subscription_price_overrides|\b(?:plan_id|pricing_bed_count|scheduled_plan_id|admin_assigned_plan_id)\b/i;
+  const guard = cleanup.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(guard, /SECURITY DEFINER/i);
+  assert.match(guard, /SET search_path = pg_catalog, public, pg_temp/i);
+  assert.doesNotMatch(guard, droppedPlanReferences);
+  for (const table of ['beds', 'rooms', 'floors', 'owner_notes', 'hostel_error_reports', 'onboarding',
+    'resident_photo_uploads', 'join_photo_upload_intents', 'bed_layout_templates', 'residents',
+    'payment_cycles', 'payments', 'activity_logs', 'subscription_payment_submissions',
+    'subscription_cashfree_orders', 'subscription_reminder_deliveries', 'join_requests',
+    'hostel_subscription_agreements', 'subscription_admin_audit']) {
+    assert.match(guard, new RegExp(`public\\.${table}`, 'i'));
+  }
+  assert.match(cleanup, /REVOKE ALL ON FUNCTION public\.guard_hostel_delete_with_history\(\) FROM PUBLIC, anon, authenticated, service_role/i);
+  assert.doesNotMatch(cleanup, /DROP TRIGGER|CREATE TRIGGER/i);
+  assert.ok(start < cleanup.indexOf('DROP TABLE IF EXISTS public.subscription_discounts'));
+});
+
+test('cleanup replaces planless reservation before dropping temporary snapshot column', () => {
+  const start = cleanup.indexOf('CREATE OR REPLACE FUNCTION public.reserve_subscription_cashfree_order_priced');
+  const end = cleanup.indexOf('$function$;', start);
+  const dropSnapshotColumn = cleanup.indexOf('DROP COLUMN IF EXISTS plan_name_snapshot');
+  const reservation = cleanup.slice(start, end);
+  assert.ok(start >= 0 && end > start && start < dropSnapshotColumn);
+  assert.doesNotMatch(reservation, /plan_name_snapshot|plan_id|subscription_plans/i);
+  assert.match(cleanup, /REVOKE ALL ON FUNCTION public\.reserve_subscription_cashfree_order_priced\(uuid, uuid\) FROM PUBLIC, anon/i);
+  assert.match(cleanup, /GRANT EXECUTE ON FUNCTION public\.reserve_subscription_cashfree_order_priced\(uuid, uuid\) TO authenticated/i);
+  assert.match(reservation, /status = 'pending'[\s\S]*?IF FOUND THEN RETURN v_order\.id; END IF;[\s\S]*?subscription_cashfree_renewal_window_open/i);
+});
+
+test('cleanup replacement function bodies no longer depend on retired plan objects', () => {
+  const bodies = [...cleanup.matchAll(/CREATE OR REPLACE FUNCTION[\s\S]*?AS \$function\$([\s\S]*?)\$function\$;/gi)];
+  const retiredObjectReference = /subscription_plans|subscription_plan_prices|subscription_discounts|hostel_subscription_price_overrides|plan_name_snapshot|\b(?:plan_id|pricing_bed_count|scheduled_plan_id|admin_assigned_plan_id)\b/i;
+  assert.ok(bodies.length > 0);
+  for (const [, body] of bodies) assert.doesNotMatch(body, retiredObjectReference);
 });
 
 test('pending order reuse precedes renewal checks and returns the existing row', () => {

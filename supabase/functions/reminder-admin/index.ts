@@ -16,7 +16,7 @@ Deno.serve(async(req:Request)=>{
   if(action==='reminder_settings'){
    const [{data:settings,error:se},{data:hostels,error:he}]=await Promise.all([
     db.from('subscription_platform_settings').select('whatsapp_reminder_template').eq('singleton',true).single(),
-    db.from('hostels').select('id,name,city,state,reminder_template').order('name')]);
+    db.from('hostels').select('id,name,city,state,reminder_template,reminder_template_is_custom').order('name')]);
    if(se)throw se;if(he)throw he;
    return res({reminderTemplate:settings.whatsapp_reminder_template,hostels});
   }
@@ -29,14 +29,8 @@ Deno.serve(async(req:Request)=>{
     return res({success:true,affected:1});
    }
    const {error:se}=await db.from('subscription_platform_settings').update({whatsapp_reminder_template:template,updated_by:user.id,updated_at:new Date().toISOString()}).eq('singleton',true);if(se)throw se;
-  const {data:hostels,error:he}=await db.from('hostels').select('id');if(he)throw he;
-  const hostelIds=(hostels||[]).map((hostel:{id:string})=>hostel.id);
-  let rows:{id:string}[]=[];
-  if(hostelIds.length){
-   const {data:updated,error:ue}=await db.from('hostels').update({reminder_template:template}).in('id',hostelIds).select('id');if(ue)throw ue;
-   rows=updated||[];
-  }
-   return res({success:true,affected:rows?.length||0});
+  const {data:updated,error:ue}=await db.from('hostels').update({reminder_template:template}).eq('reminder_template_is_custom',false).select('id');if(ue)throw ue;
+   return res({success:true,affected:updated?.length||0});
   }
   return res({error:'Unsupported action'},400);
 }catch(error){

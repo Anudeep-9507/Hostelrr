@@ -267,10 +267,7 @@ export default function AddResidentModal({
         });
       } catch (error: any) {
         const message = error?.message || 'Could not approve this join request. Please try again.';
-        const isDuplicate = error?.code === 'P0005' || /active resident with phone/i.test(message);
-        import('sonner').then(({ toast }) => toast.error(isDuplicate
-          ? 'This phone number already belongs to an active resident in this hostel. Check the Residents list before approving this request.'
-          : message));
+        import('sonner').then(({ toast }) => toast.error(message));
         setIsApprovingJoinRequest(false);
         return;
       }
@@ -287,6 +284,27 @@ export default function AddResidentModal({
 
     onClose();
   };
+
+  const monthlyRentField = (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium text-gray-900 block">Monthly Rent <span className="text-red-500">*</span></label>
+      <div className="relative">
+        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</div>
+        <input
+          type="number"
+          name="rent"
+          required
+          key={prefilledRent} // re-mount when prefilled changes
+          defaultValue={prefilledRent || ''}
+          placeholder="e.g. 8000"
+          className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl pl-8 pr-4 py-3 text-sm outline-none transition-all placeholder:text-gray-400"
+        />
+      </div>
+      {prefilledRent && (
+        <p className="text-xs text-blue-600 font-medium mt-1">Auto-filled from room sharing type</p>
+      )}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto sm:items-center sm:p-4">
@@ -386,6 +404,12 @@ export default function AddResidentModal({
                     <p className="font-medium text-gray-900">{reAddData?.preferredSharing || 'Not provided'}</p>
                   </div>
                 </div>
+                {reAddData?.additionalQuestion && (
+                  <div className="rounded-xl border border-amber-200/70 bg-white/80 p-3 text-sm">
+                    <p className="text-xs font-medium text-gray-500">Anything for the Owner?</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-gray-900">{reAddData.additionalQuestion}</p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -438,6 +462,8 @@ export default function AddResidentModal({
                     </div>
                   </div>
                 </div>
+
+                {monthlyRentField}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1.5">
@@ -641,40 +667,25 @@ export default function AddResidentModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-900 block">Monthly Rent <span className="text-red-500">*</span></label>
+          {(isSpecificBed || collectsSecurityDeposit) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {isSpecificBed && monthlyRentField}
+              {collectsSecurityDeposit && <div className="space-y-1.5">
+                <label className="text-sm font-medium text-gray-900 block">Security Deposit</label>
                 <div className="relative">
                   <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</div>
                   <input
                     type="number"
-                    name="rent"
-                    required
-                    key={prefilledRent} // re-mount when prefilled changes
-                    defaultValue={prefilledRent || ''}
-                    placeholder="e.g. 8000"
+                    name="deposit"
+                    key={hostelProfile?.security_deposit || securityDeposit || 'deposit'}
+                    defaultValue={hostelProfile?.security_deposit || securityDeposit || ''}
+                    placeholder="e.g. 1000"
                     className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl pl-8 pr-4 py-3 text-sm outline-none transition-all placeholder:text-gray-400"
                   />
                 </div>
-                {prefilledRent && (
-                  <p className="text-xs text-blue-600 font-medium mt-1">Auto-filled from room sharing type</p>
-                )}
+              </div>}
             </div>
-            {collectsSecurityDeposit && <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-900 block">Security Deposit</label>
-              <div className="relative">
-                <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</div>
-                <input
-                  type="number"
-                  name="deposit"
-                  key={hostelProfile?.security_deposit || securityDeposit || 'deposit'}
-                  defaultValue={hostelProfile?.security_deposit || securityDeposit || ''}
-                  placeholder="e.g. 1000"
-                  className="w-full border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 rounded-xl pl-8 pr-4 py-3 text-sm outline-none transition-all placeholder:text-gray-400"
-                />
-              </div>
-            </div>}
-          </div>
+          )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">

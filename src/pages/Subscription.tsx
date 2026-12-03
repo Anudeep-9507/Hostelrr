@@ -30,21 +30,23 @@ export default function Subscription() {
   const [quoting, setQuoting] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
+  const [preparedPayment, setPreparedPayment] = React.useState<any>(null);
   const [verifying, setVerifying] = React.useState(false);
   const [paymentNotice, setPaymentNotice] = React.useState('');
   const latestPayment = overview?.latest_payment;
-  const pendingSnapshot = latestPayment?.status === 'pending' ? latestPayment.pricing_snapshot : null;
+  const pendingSnapshot = latestPayment?.status === 'pending' ? latestPayment.pricing : null;
 
-  const refresh = React.useCallback(async () => {
-    if (!hostelProfile?.id) return;
-    setLoading(true);
+  const refresh = React.useCallback(async (showLoading = true) => {
+    if (!hostelProfile?.id) return null;
+    if (showLoading) setLoading(true);
     try {
       const subscriptionData = await getHostelSubscription(hostelProfile.id);
       setOverview(subscriptionData);
       setLoadError('');
+      return subscriptionData;
     }
-    catch (error: any) { setLoadError(error?.message || 'Could not load subscription details'); }
-    finally { setLoading(false); }
+    catch (error: any) { setLoadError(error?.message || 'Could not load subscription details'); return null; }
+    finally { if (showLoading) setLoading(false); }
   }, [hostelProfile?.id]);
 
   React.useEffect(() => {
@@ -92,7 +94,7 @@ export default function Subscription() {
   }, [hostelProfile?.id, search, setSearch, refresh, syncStateWithDb, verifying]);
 
   const subscription = overview?.subscription;
-  const quoteDetails = quote?.snapshot || quote;
+  const quoteDetails = preparedPayment?.pricing || quote?.snapshot || quote;
   const agreementPriced = Boolean(quoteDetails?.agreement_revision_id);
   const expired = Boolean(overview && !overview.writable);
   const trialActive = subscription?.status === 'trialing' && !expired;
@@ -112,33 +114,57 @@ export default function Subscription() {
   const startPayment = async () => {
     if (!hostelProfile?.id || submitting) return;
     setSubmitting(true);
-    setPaymentNotice('');
+    setPaymentNotice('Checking current subscription status…');
     try {
+      const currentOverview = await refresh(false);
+      if (!currentOverview) return;
+      const currentSubscription = currentOverview.subscription;
+      const hasPendingOrder = currentOverview.latest_payment?.status === 'pending';
+      if (currentOverview.writable === true && currentSubscription?.status === 'active'
+        && !isSubscriptionRenewalWindowOpen(currentSubscription.current_period_end) && !hasPendingOrder) {
+        setPaymentNotice('Your subscription is current. Renewal opens during its final 3 days.');
+        return;
+      }
+      setPaymentNotice('');
       const payment = await createHostelSubscriptionPayment(hostelProfile.id, crypto.randomUUID());
       if (payment.status === 'paid') {
+        setPreparedPayment(null);
         setPaymentNotice('This order was already paid and verified.');
         await refresh(); await syncStateWithDb();
       } else if (!payment.paymentSessionId) {
         setPaymentNotice('Payment status is pending confirmation. Refresh status before trying again.');
       } else {
-        const checkout = await openCashfreeHostedCheckout(payment.paymentSessionId);
-        if (checkout?.error) {
-          setPaymentNotice('Checkout was closed or could not continue. No subscription change is assumed; check payment status before retrying.');
-        } else if (checkout?.redirect) {
-          // Hosted checkout is taking over navigation; activation happens after server verification.
-        } else if (checkout?.paymentDetails) {
-          const verified = await verifyHostelSubscriptionPayment(payment.cashfreeOrderId);
-          setPaymentNotice(verified.status === 'paid'
-            ? 'Payment verified and subscription updated.'
-            : `Payment status: ${verified.status}. Your subscription was not activated.`);
-          await refresh();
-          if (verified.status === 'paid') await syncStateWithDb();
-        } else {
-          setPaymentNotice('Checkout returned without a payment result. Check payment status before retrying.');
-        }
+        setPreparedPayment(payment);
+        setPaymentNotice('Review the final order amount below. Continue to Cashfree when it matches your expectations.');
       }
     } catch (error: any) {
       toast.error(error?.message || 'Could not start Cashfree checkout');
+    } finally { setSubmitting(false); }
+  };
+
+  const continueToCheckout = async () => {
+    if (!preparedPayment?.paymentSessionId || submitting) return;
+    setSubmitting(true);
+    try {
+      const checkout = await openCashfreeHostedCheckout(preparedPayment.paymentSessionId, preparedPayment.cashfreeEnvironment);
+      if (checkout?.error) {
+        setPaymentNotice('Checkout was closed or could not continue. No subscription change is assumed; check payment status before retrying.');
+        setPreparedPayment(null);
+      } else if (checkout?.redirect) {
+        // Hosted checkout is taking over navigation; activation happens after server verification.
+      } else if (checkout?.paymentDetails) {
+        const verified = await verifyHostelSubscriptionPayment(preparedPayment.cashfreeOrderId);
+        setPaymentNotice(verified.status === 'paid'
+          ? 'Payment verified and subscription updated.'
+          : `Payment status: ${verified.status}. Your subscription was not activated.`);
+        setPreparedPayment(null);
+        await refresh();
+        if (verified.status === 'paid') await syncStateWithDb();
+      } else {
+        setPaymentNotice('Checkout returned without a payment result. Check payment status before retrying.');
+      }
+    } catch (error: any) {
+      toast.error(error?.message || 'Could not open Cashfree checkout');
     } finally { setSubmitting(false); }
   };
 
@@ -172,7 +198,7 @@ export default function Subscription() {
             {(subscription.current_period_start || subscription.current_period_end) && <div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 text-emerald-600"/><div><div className="text-xs text-gray-500">Current subscription period</div><div className="font-semibold text-gray-800">{formatIst(subscription.current_period_start)} – {formatIst(subscription.current_period_end)}</div></div></div>}
             <div className="border-t pt-4 text-gray-600">Configured beds: <strong className="text-gray-900">{quoteDetails?.configured_beds ?? overview.bed_count ?? '—'}</strong></div>
             <div className="text-gray-600">Pricing: <strong className="text-gray-900">{agreementPriced ? 'Hostel-specific agreement' : 'Not configured'}</strong></div>
-            {agreementPriced && <><div className="text-gray-600">Renewal amount: <strong className="text-gray-900">{formatInr(quoteDetails?.total_inr)}</strong></div><div className="text-gray-600">Billing period: <strong className="text-gray-900">{periodLabel(quoteDetails?.billing_period)}</strong></div></>}
+            {agreementPriced && <><div className="text-gray-600">All-inclusive renewal price: <strong className="text-gray-900">{formatPaise(Number(quoteDetails?.all_inclusive_subscription_amount_paise ?? quoteDetails?.checkout_total_paise ?? quoteDetails?.total_paise))}</strong></div><div className="text-gray-600">Billing period: <strong className="text-gray-900">{periodLabel(quoteDetails?.billing_period)}</strong></div></>}
           </div>
           {expired && <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Your workspace is read-only until a subscription payment is verified.</div>}
           {trialActive && <div className="mt-5 rounded-xl bg-violet-50 p-4 text-sm text-violet-900">Your trial remains active while you review your agreement. Once Cashfree confirms payment, the trial ends and your paid subscription starts immediately.</div>}
@@ -185,7 +211,7 @@ export default function Subscription() {
           {isNativeApplication()
             ? <p className="mt-4 rounded-xl bg-gray-50 p-4 text-sm text-gray-600">Subscription checkout is available on the Hostelrr website. Open this account in your browser to pay securely.</p>
             : <>
-              {agreementPriced && <div className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950"><div className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">Agreement pricing · {quoteDetails?.configured_beds ?? overview.bed_count} beds · {periodLabel(quoteDetails?.billing_period)}</div><div className="space-y-1">{quoteDetails?.price_per_bed_paise != null && <div className="flex justify-between"><span>Per-bed rate × configured beds</span><strong>{formatPaise(Number(quoteDetails.price_per_bed_paise))} × {quoteDetails.configured_beds}</strong></div>}<div className="flex justify-between"><span>Base subscription</span><strong>{formatPaise(Number(quoteDetails?.base_amount_paise))}</strong></div>{(quoteDetails?.additional_charges || []).map((charge: any, index: number) => <div className="flex justify-between" key={`${charge.name}-${index}`}><span>{charge.name}</span><strong>{formatPaise(Number(charge.amount_paise))}</strong></div>)}<div className="flex justify-between border-t border-indigo-200 pt-1"><span>Subtotal</span><strong>{formatPaise(Number(quoteDetails.subtotal_paise))}</strong></div>{Number(quoteDetails?.discount_amount_paise) > 0 && <div className="flex justify-between text-emerald-800"><span>Discount</span><strong>−{formatPaise(Number(quoteDetails.discount_amount_paise))}</strong></div>}<div className="mt-2 flex justify-between border-t border-indigo-200 pt-2 text-base"><strong>Payable now</strong><strong>{formatPaise(Number(quoteDetails?.total_paise))}</strong></div></div></div>}
+              {agreementPriced && <div className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950"><div className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">Subscription price · {quoteDetails?.configured_beds ?? overview.bed_count} beds · {periodLabel(quoteDetails?.billing_period)}</div><OwnerPricingBreakdown pricing={quoteDetails} totalAmountInr={preparedPayment?.amountInr}/></div>}
               {!quoting && !quote && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{quoteError || 'Subscription pricing is not configured.'}</div>}
             </>}
 
@@ -198,12 +224,29 @@ export default function Subscription() {
           </div>}
 
           {!isNativeApplication() && <div className="mt-5 flex flex-col gap-3">
-            {(agreementPriced || latestPayment?.status === 'pending') && <button disabled={!canStartCheckout || submitting || verifying || quoting || (latestPayment?.status !== 'pending' && !agreementPriced)} onClick={() => void startPayment()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Opening checkout…' : checkoutLabel}</button>}
+            {!preparedPayment && (agreementPriced || latestPayment?.status === 'pending') && <button disabled={!canStartCheckout || submitting || verifying || quoting || (latestPayment?.status !== 'pending' && !agreementPriced)} onClick={() => void startPayment()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Preparing checkout…' : checkoutLabel}</button>}
+            {preparedPayment && <><div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">Cashfree order amount reserved by the server: <strong>{formatInr(preparedPayment.amountInr)}</strong>.</div><button disabled={submitting || verifying} onClick={() => void continueToCheckout()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Opening Cashfree…' : `Continue to Cashfree · ${formatInr(preparedPayment.amountInr)}`}</button><button disabled={submitting} onClick={() => { setPreparedPayment(null); setPaymentNotice('Checkout order remains pending and can be resumed later.'); }} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">Review later</button></>}
             {latestPayment?.cashfree_order_id && <button disabled={verifying} onClick={() => void verifyLatest()} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">{verifying ? 'Checking…' : 'Check payment status'}</button>}
           </div>}
         </section>
       </div>
-      {!!overview.payment_history?.length && <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"><h2 className="font-bold text-gray-900">Payment history</h2><div className="mt-4 divide-y">{overview.payment_history.map((item: any) => <div key={`${item.source}-${item.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div><div className="font-semibold text-gray-800">Hostel subscription · {item.billing_period?.replaceAll('_', ' ') || item.source.toUpperCase()}</div><div className="text-xs text-gray-500">{formatIst(item.paid_at || item.created_at)}</div></div><div className="text-right"><div className="font-bold text-gray-900">{formatInr(item.amount_inr)}</div><div className="text-xs uppercase text-gray-500">{item.status}</div></div></div>)}</div></section>}
+      {!!overview.payment_history?.length && <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"><h2 className="font-bold text-gray-900">Payment history</h2><div className="mt-4 divide-y">{overview.payment_history.map((item: any) => <div key={`${item.source}-${item.id}`} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><div className="font-semibold text-gray-800">Hostel subscription · {item.billing_period?.replaceAll('_', ' ') || item.source.toUpperCase()}</div><div className="text-xs text-gray-500">{formatIst(item.paid_at || item.created_at)}</div>{item.cashfree_order_id && <div className="mt-1 font-mono text-[10px] text-gray-500">Cashfree order {item.cashfree_order_id}</div>}{item.pricing && <div className="mt-2"><OwnerPricingBreakdown pricing={item.pricing} totalAmountInr={item.amount_inr} compact/></div>}</div><div className="text-right"><div className="font-bold text-gray-900">{formatInr(item.amount_inr)}</div><div className="text-xs uppercase text-gray-500">{item.status}</div></div></div>)}</div></section>}
     </>}
+  </div>;
+}
+
+function OwnerPricingBreakdown({ pricing, totalAmountInr, compact = false }: { pricing: any; totalAmountInr?: number; compact?: boolean }) {
+  if (!pricing) return null;
+  const charges = Array.isArray(pricing.additional_charges) ? pricing.additional_charges : [];
+  const agreementPayable = pricing.agreement_payable_paise ?? pricing.total_paise;
+  const processingCharge = pricing.payment_processing_charge_paise ?? pricing.included_processing_cost_paise;
+  const checkoutTotal = pricing.checkout_total_paise ?? pricing.all_inclusive_subscription_amount_paise;
+  return <div className={`space-y-1 ${compact ? 'text-xs text-gray-600' : 'text-sm'}`}>
+    {pricing.base_amount_paise != null && <div className="flex justify-between gap-4"><span>Base subscription</span><span>{formatPaise(Number(pricing.base_amount_paise))}</span></div>}
+    {charges.map((charge: any, index: number) => <div key={`${charge.name}-${index}`} className="flex justify-between gap-4"><span>{charge.name || 'Additional agreement charge'}</span><span>{formatPaise(Number(charge.amount_paise))}</span></div>)}
+    {pricing.discount_amount_paise != null && Number(pricing.discount_amount_paise) > 0 && <div className="flex justify-between gap-4 text-emerald-800"><span>Discount</span><span>−{formatPaise(Number(pricing.discount_amount_paise))}</span></div>}
+    {agreementPayable != null && <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-semibold"><span>Agreement payable</span><span>{formatPaise(Number(agreementPayable))}</span></div>}
+    {processingCharge != null && <div className="flex justify-between gap-4"><span>Payment processing charge</span><span>{formatPaise(Number(processingCharge))}</span></div>}
+    <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-bold"><span>Total payable</span><span>{totalAmountInr != null ? formatInr(totalAmountInr) : formatPaise(Number(checkoutTotal))}</span></div>
   </div>;
 }

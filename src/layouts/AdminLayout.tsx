@@ -1,8 +1,9 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Activity, ArrowUpRight, Building2, ChevronLeft, CircleDollarSign, CreditCard, LayoutDashboard, LogOut, Settings2, Shield, Users, ScrollText, ClipboardList } from 'lucide-react';
-import { supabase } from '../supabaseClient';
 import { callAdmin } from '../lib/adminAPI';
+import { logoutCurrentSession } from '../lib/logout';
 import { Toaster } from 'sonner';
+import { Capacitor } from '@capacitor/core';
 
 const nav = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -17,7 +18,21 @@ const nav = [
 
 export default function AdminLayout() {
   const navigate = useNavigate();
-  const logout = async () => { try { await callAdmin('admin_event', { event: 'admin_logout' }); } catch { /* Sign-out must still complete if audit logging is unavailable. */ } await supabase.auth.signOut(); navigate('/admin/login', { replace: true }); };
+  const logout = async () => {
+    const auditLog = callAdmin('admin_event', { event: 'admin_logout' }).catch(() => undefined);
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        auditLog,
+        new Promise<void>((resolve) => { timeout = setTimeout(resolve, 2500); }),
+      ]);
+      if (timeout) clearTimeout(timeout);
+    } else {
+      await auditLog;
+    }
+    await logoutCurrentSession();
+    navigate('/admin/login', { replace: true });
+  };
   return <div className="flex h-dvh overflow-hidden bg-[#f6f7fb] text-slate-900">
     <aside className="hidden w-[250px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
       <div className="flex h-[76px] items-center gap-3 border-b border-slate-100 px-6">
