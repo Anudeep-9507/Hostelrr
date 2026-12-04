@@ -30,12 +30,12 @@ export function isResidentReserved(
 }
 
 export function getResidentPaymentStateForDate(
-  cycles: Array<{ status: string; due_date: string; paid_amount: number; total_amount: number }>,
+  cycles: Array<{ status: string; due_date: string; paid_amount: number; discount_amount?: number; total_amount: number }>,
   today: string,
 ): { paymentStatus: Resident['paymentStatus']; dueAmount: number; pendingDueToday: boolean; nextDueDate?: string } {
   const openCycles = cycles.filter(cycle =>
     ['pending', 'partial', 'late', 'overdue'].includes(cycle.status) &&
-    Number(cycle.paid_amount) < Number(cycle.total_amount)
+    Number(cycle.paid_amount) + Number(cycle.discount_amount || 0) < Number(cycle.total_amount)
   );
   const dueCycles = openCycles.filter(cycle => String(cycle.due_date).slice(0, 10) <= today);
   const lateCycles = dueCycles.filter(cycle => String(cycle.due_date).slice(0, 10) < today);
@@ -50,7 +50,7 @@ export function getResidentPaymentStateForDate(
 
   return {
     paymentStatus,
-    dueAmount: dueCycles.reduce((sum, cycle) => sum + Math.max(0, Number(cycle.total_amount) - Number(cycle.paid_amount)), 0),
+    dueAmount: dueCycles.reduce((sum, cycle) => sum + Math.max(0, Number(cycle.total_amount) - Number(cycle.paid_amount) - Number(cycle.discount_amount || 0)), 0),
     pendingDueToday: openCycles.some(cycle =>
       cycle.status === 'pending' && String(cycle.due_date).slice(0, 10) === today
     ),

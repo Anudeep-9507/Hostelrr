@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, RefreshCw, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { callAdmin } from '../lib/adminAPI';
-import { istCalendarDateBoundary, istCalendarDateFromInstant, parseInrToPaise as toPaise, parsePercentageBasisPoints, percentageDiscountPaise } from '../lib/subscriptionPricing';
+import { istCalendarDateBoundary, istCalendarDateFromInstant, parseInrToPaise as toPaise, parsePercentageBasisPoints, percentageDiscountPaise, subscriptionPaymentCostQuote } from '../lib/subscriptionPricing';
 import { formatDate } from '../lib/utils';
 
 const field = 'h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400';
@@ -58,6 +58,8 @@ export default function AdminSubscriptionDetail() {
   const [reason, setReason] = React.useState('');
   const [trialEnd, setTrialEnd] = React.useState('');
   const [days, setDays] = React.useState('30');
+  const [showLifetimePayment, setShowLifetimePayment] = React.useState(false);
+  const [lifetimePaymentAmountInr, setLifetimePaymentAmountInr] = React.useState('');
   const [actionModal, setActionModal] = React.useState<null | 'save_trial' | 'end_trial' | 'extend' | 'suspend' | 'reactivate' | 'cancel'>(null);
   const [agreementForm, setAgreementForm] = React.useState({
     pricePerBedInr: '', billingPeriod: 'monthly', trialDays: '14', charges: [] as AgreementCharge[],
@@ -114,6 +116,18 @@ export default function AdminSubscriptionDetail() {
       void run('subscription_status_update', { hostelId: hostel.id, operation: actionModal, reason }, `Subscription ${actionModal === 'cancel' ? 'cancelled' : actionModal === 'suspend' ? 'suspended' : 'reactivated'}`);
     }
   };
+  const recordLifetimePayment = async () => {
+    const amountPaise = toPaise(lifetimePaymentAmountInr);
+    if (!hostel || amountPaise == null || amountPaise < 1 || amountPaise > 214748364700) return;
+    setBusy(true);
+    try {
+      await callAdmin('subscription_lifetime_payment_record', { hostelId: hostel.id, amountPaise });
+      toast.success('Lifetime payment recorded; access is active for 10 years.');
+      setLifetimePaymentAmountInr('');
+      await refresh();
+    } catch (error: any) { toast.error(error?.message || 'Lifetime payment could not be recorded'); }
+    finally { setBusy(false); }
+  };
   const hostel = data?.hostel;
   const subscription = data?.subscription;
   const agreement = data?.agreement;
@@ -123,6 +137,9 @@ export default function AdminSubscriptionDetail() {
   const hasPaidPeriod = Boolean(subscription?.current_period_start || subscription?.current_period_end);
   const agreementBeds = Number(data?.inventory_beds || 0);
   const isPaid = ['active', 'suspended'].includes(subscription?.status) && subscription?.current_period_end && new Date(subscription.current_period_end) > new Date();
+  const hasActiveLifetimeSubscription = subscription?.status === 'active' && subscription?.billing_period === 'lifetime'
+    && subscription?.current_period_end && new Date(subscription.current_period_end) > new Date();
+  const hasPendingCashfreeOrder = (data?.payments || []).some((payment: any) => payment.status === 'pending');
   const audit = data?.audit || [];
   const perBedPaise = toPaise(agreementForm.pricePerBedInr);
   const previewCharges = agreementForm.charges.flatMap(charge => {
@@ -137,6 +154,10 @@ export default function AdminSubscriptionDetail() {
     : toPaise(agreementForm.discountValue) || 0;
   const previewDiscountPaise = agreementForm.discountEnabled
     ? Math.min(configuredDiscountPaise, Math.max(0, previewSubtotalPaise - 1)) : 0;
+  const previewAgreementPayablePaise = previewSubtotalPaise - previewDiscountPaise;
+
+  const currentPaymentCostQuote = previewAgreementPayablePaise > 0
+    ? subscriptionPaymentCostQuote(previewAgreementPayablePaise) : null;
 
   const saveAgreement = async () => {
     const trialDays = Number(agreementForm.trialDays);
@@ -205,7 +226,36 @@ export default function AdminSubscriptionDetail() {
           {!agreementForm.discountAllTime && <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-600">Starts (IST date)<input className={`${field} mt-1`} type="date" value={agreementForm.discountStartsAt} onChange={e => setAgreementForm({...agreementForm,discountStartsAt:e.target.value})}/></label><label className="text-xs font-semibold text-slate-600">Ends (inclusive IST date)<input className={`${field} mt-1`} type="date" value={agreementForm.discountEndsAt} onChange={e => setAgreementForm({...agreementForm,discountEndsAt:e.target.value})}/></label></div>}
         </>}
       </div>
-      <div className="rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950"><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">Pricing preview · {agreementBeds} beds · {agreementForm.billingPeriod.replaceAll('_',' ')}</h3><div className="flex justify-between"><span>Base subscription</span><strong>{perBedPaise != null && agreementBeds ? inrPaise(agreementBeds * perBedPaise) : '—'}</strong></div>{previewCharges.map((charge,index) => <div className="flex justify-between" key={`${charge.name}-${index}`}><span>{charge.name}{!chargeIsActive(charge) ? ' · not active today' : ''}</span><strong>{inrPaise(charge.amount_paise)}</strong></div>)}<div className="flex justify-between border-t border-indigo-200 pt-1"><span>Subtotal (active charges)</span><strong>{previewSubtotalPaise ? inrPaise(previewSubtotalPaise) : '—'}</strong></div>{agreementForm.discountEnabled && <div className="flex justify-between text-emerald-800"><span>Discount {agreementForm.discountType === 'percentage' ? `(${agreementForm.discountValue || 0}%)` : ''}</span><strong>−{inrPaise(previewDiscountPaise)}</strong></div>}<div className="mt-2 flex justify-between border-t border-indigo-200 pt-2 font-bold"><span>Payable when discount is valid</span><strong>{previewSubtotalPaise ? inrPaise(previewSubtotalPaise - previewDiscountPaise) : '—'}</strong></div></div>
+      <div className="rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950">
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">
+          Pricing preview · {agreementBeds} beds · {agreementForm.billingPeriod.replaceAll('_', ' ')}
+        </h3>
+        <div className="flex justify-between"><span>Base subscription</span><strong>{perBedPaise != null && agreementBeds ? inrPaise(agreementBeds * perBedPaise) : '—'}</strong></div>
+        {previewCharges.map((charge, index) => <div className="flex justify-between" key={`${charge.name}-${index}`}>
+          <span>{charge.name}{!chargeIsActive(charge) ? ' · not active today' : ''}</span><strong>{inrPaise(charge.amount_paise)}</strong>
+        </div>)}
+        <div className="flex justify-between border-t border-indigo-200 pt-1"><span>Subtotal (active charges)</span><strong>{previewSubtotalPaise ? inrPaise(previewSubtotalPaise) : '—'}</strong></div>
+        {agreementForm.discountEnabled && <div className="flex justify-between text-emerald-800">
+          <span>Discount {agreementForm.discountType === 'percentage' ? `(${agreementForm.discountValue || 0}%)` : ''}</span><strong>−{inrPaise(previewDiscountPaise)}</strong>
+        </div>}
+        <div className="mt-2 flex justify-between border-t border-indigo-200 pt-2 font-bold">
+          <span>Agreement payable when discount is valid</span><strong>{previewSubtotalPaise ? inrPaise(previewAgreementPayablePaise) : '—'}</strong>
+        </div>
+        <div className="mt-3 border-t border-indigo-200 pt-3">
+          <div className="flex justify-between font-bold text-indigo-950">
+            <span>All-inclusive checkout amount</span>
+            <strong>{currentPaymentCostQuote ? inrPaise(currentPaymentCostQuote.all_inclusive_subscription_amount_paise) : '—'}</strong>
+          </div>
+          <p className="mt-1 text-[11px] text-indigo-800">Payment-cost recovery is calculated on the agreement payable after active charges and valid discounts. No separate surcharge is added.</p>
+          {currentPaymentCostQuote ? <div className="mt-2 space-y-1 border-t border-indigo-200 pt-2 text-xs text-indigo-900">
+            <div className="flex justify-between"><span>Agreement payable ÷ 0.97699</span><strong>{inrPaise(previewAgreementPayablePaise)} ÷ 0.97699 = {inrPaise(currentPaymentCostQuote.all_inclusive_subscription_amount_paise)}</strong></div>
+            <div className="flex justify-between"><span>Included payment-cost recovery</span><strong>{inrPaise(currentPaymentCostQuote.included_processing_cost_paise)}</strong></div>
+            <div className="flex justify-between"><span>Estimated Cashfree fee</span><strong>{inrPaise(currentPaymentCostQuote.estimated_cashfree_fee_paise)}</strong></div>
+            <div className="flex justify-between"><span>Estimated GST on Cashfree fee</span><strong>{inrPaise(currentPaymentCostQuote.estimated_cashfree_fee_gst_paise)}</strong></div>
+            <div className="flex justify-between font-semibold"><span>Estimated net receipt</span><strong>{inrPaise(currentPaymentCostQuote.estimated_net_settlement_paise)}</strong></div>
+          </div> : <p className="mt-2 text-xs text-amber-800">Enter valid agreement pricing to see the estimate.</p>}
+        </div>
+      </div>
       <button className={button} disabled={busy || agreementBeds < 1} onClick={() => void saveAgreement()}><Save size={14}/>{busy ? 'Saving agreement…' : 'Save agreement revision'}</button>
     </section>
 
@@ -218,11 +268,29 @@ export default function AdminSubscriptionDetail() {
       <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><div><h2 className="font-bold">Trial and access controls</h2><p className="mt-1 text-xs text-slate-500">Trial edits preserve the original start and do not reset prior trial records.</p></div>
         <div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !trialEnd || isPaid} onClick={() => setActionModal('save_trial')}>Save trial end</button><button className="rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-700 disabled:opacity-50" disabled={busy || isPaid} onClick={() => setActionModal('end_trial')}>End trial</button></div>
         <div className="border-t pt-4"><h3 className="font-bold">Manual extension</h3><p className="my-2 text-xs text-slate-500">Existing admin extension remains available and is audited.</p><button className={button} disabled={busy} onClick={() => setActionModal('extend')}>Extend subscription</button></div>
+        <div className="border-t pt-4">
+          <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+            <input type="checkbox" checked={showLifetimePayment} onChange={event => setShowLifetimePayment(event.target.checked)}/>
+            Record one-time lifetime payment
+          </label>
+          {showLifetimePayment && <div className="mt-3 space-y-3">
+            <p className="text-xs text-slate-500">Manual record only. No Cashfree checkout or payment-cost recovery. Access ends 10 years after the payment is recorded.</p>
+            <label className="block text-xs font-semibold text-slate-600">Amount received (INR)
+              <input className={`${field} mt-1`} type="number" min="0.01" step="0.01" inputMode="decimal" value={lifetimePaymentAmountInr} onChange={event => setLifetimePaymentAmountInr(event.target.value)} placeholder="0.00"/>
+            </label>
+            {hasPendingCashfreeOrder && <p role="status" className="text-xs text-amber-800">Resolve the pending Cashfree order before recording a lifetime payment.</p>}
+            {hasActiveLifetimeSubscription && <p role="status" className="text-xs text-amber-800">This hostel already has an active lifetime subscription through {dateLabel(subscription.current_period_end)}.</p>}
+            <button className={button} disabled={busy || hasPendingCashfreeOrder || hasActiveLifetimeSubscription || toPaise(lifetimePaymentAmountInr) == null || (toPaise(lifetimePaymentAmountInr) || 0) < 1 || (toPaise(lifetimePaymentAmountInr) || 0) > 214748364700} onClick={() => void recordLifetimePayment()}>
+              {busy ? 'Saving payment record…' : 'Record lifetime payment'}
+            </button>
+          </div>}
+        </div>
         <div className="border-t pt-4"><h3 className="font-bold">Subscription status</h3><div className="mt-2 flex flex-wrap gap-2">{subscription?.status !== 'suspended' ? <button className="rounded-xl border px-3 py-2 text-xs font-bold" disabled={busy} onClick={() => setActionModal('suspend')}>Suspend</button> : <button className="rounded-xl border px-3 py-2 text-xs font-bold" disabled={busy} onClick={() => setActionModal('reactivate')}>Reactivate</button>}<button className="rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700" disabled={busy || subscription?.status === 'cancelled'} onClick={() => setActionModal('cancel')}>Cancel</button></div></div>
       </article>
     </section>
 
     <section className="grid gap-5 xl:grid-cols-2"><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Cashfree payment history</h2><History rows={data.payments || []} source="cashfree"/></article><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Historical UPI submissions</h2><History rows={data.historical_upi_payments || []} source="upi"/></article></section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Manual lifetime payment history</h2>{data.lifetime_payments?.length ? <div className="divide-y">{data.lifetime_payments.map((payment: any) => <div key={payment.id} className="flex flex-wrap justify-between gap-3 py-3 text-xs"><div><b>One-time lifetime subscription</b><div className="mt-1 text-slate-500">Recorded {dateLabel(payment.started_at)} · valid through {dateLabel(payment.ends_at)}</div><div className="mt-1 text-slate-400">Manual record · no Cashfree gateway or processing-cost recovery</div></div><strong>{inrPaise(payment.amount_paise)}</strong></div>)}</div> : <p className="text-xs text-slate-500">No manual lifetime payments recorded.</p>}</section>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="mb-4"><h2 className="font-bold text-slate-900">Subscription changes</h2><p className="mt-1 text-xs text-slate-500">Admin actions and the details recorded for each change.</p></div>{audit.length ? <div className="space-y-3">{audit.map((entry: any) => {const metadata=entry.metadata&&typeof entry.metadata==='object'?entry.metadata:{};const details=Object.entries(metadata).filter(([key])=>!['revision_id'].includes(key));return <article key={entry.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold text-slate-800">{auditActionLabel(entry.action)}</h3><time className="text-[11px] text-slate-500">{dateLabel(entry.created_at)}</time></div>{details.length?<dl className="mt-3 grid gap-x-6 gap-y-3 border-t border-slate-200 pt-3 sm:grid-cols-2">{details.map(([key,value])=><div key={key} className={typeof value==='object'&&value!==null?'sm:col-span-2':''}><dt className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{auditLabel(key)}</dt><dd className="mt-1 break-words text-xs font-medium leading-5 text-slate-700">{auditValue(key,value)}</dd></div>)}</dl>:<p className="mt-3 border-t border-slate-200 pt-3 text-xs text-slate-500">No additional details were recorded.</p>}</article>;})}</div> : <p className="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">No subscription changes recorded.</p>}</section>
 

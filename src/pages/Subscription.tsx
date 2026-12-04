@@ -99,11 +99,12 @@ export default function Subscription() {
   const expired = Boolean(overview && !overview.writable);
   const trialActive = subscription?.status === 'trialing' && !expired;
   const paidActive = subscription?.status === 'active' && !expired;
+  const lifetimeActive = paidActive && subscription?.billing_period === 'lifetime';
   const renewalWindowOpen = isSubscriptionRenewalWindowOpen(subscription?.current_period_end);
   const renewalDaysRemaining = subscriptionDaysUntilExpiryIst(subscription?.current_period_end);
   const canStartCheckout = latestPayment?.status === 'pending' || !paidActive || renewalWindowOpen;
   const paidScheduled = trialActive && subscription?.current_period_start && new Date(subscription.current_period_start).getTime() > Date.now();
-  const statusLabel = expired ? 'Expired' : paidScheduled ? 'Trial active · paid plan scheduled' : trialActive ? 'Trial active' : paidActive ? 'Active paid' : 'Unavailable';
+  const statusLabel = expired ? 'Expired' : lifetimeActive ? 'Lifetime access · 10 years' : paidScheduled ? 'Trial active · paid plan scheduled' : trialActive ? 'Trial active' : paidActive ? 'Active paid' : 'Unavailable';
   const lastAttempt = latestPayment?.last_payment_status?.toLowerCase().replaceAll('_', ' ');
   const checkoutLabel = paidActive && !renewalWindowOpen
     ? renewalDaysRemaining == null ? 'Renewal date unavailable' : `Renewal opens in ${renewalDaysRemaining} day${renewalDaysRemaining === 1 ? '' : 's'}`
@@ -198,12 +199,13 @@ export default function Subscription() {
             {(subscription.current_period_start || subscription.current_period_end) && <div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 text-emerald-600"/><div><div className="text-xs text-gray-500">Current subscription period</div><div className="font-semibold text-gray-800">{formatIst(subscription.current_period_start)} – {formatIst(subscription.current_period_end)}</div></div></div>}
             <div className="border-t pt-4 text-gray-600">Configured beds: <strong className="text-gray-900">{quoteDetails?.configured_beds ?? overview.bed_count ?? '—'}</strong></div>
             <div className="text-gray-600">Pricing: <strong className="text-gray-900">{agreementPriced ? 'Hostel-specific agreement' : 'Not configured'}</strong></div>
-            {agreementPriced && <><div className="text-gray-600">All-inclusive renewal price: <strong className="text-gray-900">{formatPaise(Number(quoteDetails?.all_inclusive_subscription_amount_paise ?? quoteDetails?.checkout_total_paise ?? quoteDetails?.total_paise))}</strong></div><div className="text-gray-600">Billing period: <strong className="text-gray-900">{periodLabel(quoteDetails?.billing_period)}</strong></div></>}
+            {lifetimeActive ? <div className="text-gray-600">Subscription type: <strong className="text-gray-900">One-time lifetime payment · valid for 10 years</strong></div>
+              : agreementPriced && <><div className="text-gray-600">All-inclusive renewal price: <strong className="text-gray-900">{formatPaise(Number(quoteDetails?.all_inclusive_subscription_amount_paise ?? quoteDetails?.checkout_total_paise ?? quoteDetails?.total_paise))}</strong></div><div className="text-gray-600">Billing period: <strong className="text-gray-900">{periodLabel(quoteDetails?.billing_period)}</strong></div></>}
           </div>
           {expired && <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Your workspace is read-only until a subscription payment is verified.</div>}
           {trialActive && <div className="mt-5 rounded-xl bg-violet-50 p-4 text-sm text-violet-900">Your trial remains active while you review your agreement. Once Cashfree confirms payment, the trial ends and your paid subscription starts immediately.</div>}
-          {!!subscription.effective_amount_inr && <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">Current paid subscription value: <strong>{formatInr(subscription.effective_amount_inr)}</strong>{subscription.billing_period ? ` · ${subscription.billing_period.replaceAll('_', ' ')}` : ''}</div>}
-          {paidActive && !renewalWindowOpen && <div className="mt-4 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Renewal opens during the final 3 days of your subscription, alongside your renewal reminder.</div>}
+          {!!subscription.effective_amount_inr && <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">{lifetimeActive ? 'One-time lifetime payment recorded:' : 'Current paid subscription value:'} <strong>{formatInr(subscription.effective_amount_inr)}</strong>{subscription.billing_period && !lifetimeActive ? ` · ${subscription.billing_period.replaceAll('_', ' ')}` : ''}</div>}
+          {paidActive && !lifetimeActive && !renewalWindowOpen && <div className="mt-4 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Renewal opens during the final 3 days of your subscription, alongside your renewal reminder.</div>}
           <button onClick={() => void refresh()} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-indigo-700"><RefreshCw className="h-4 w-4"/> Refresh status</button>
         </section>
         <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -211,7 +213,7 @@ export default function Subscription() {
           {isNativeApplication()
             ? <p className="mt-4 rounded-xl bg-gray-50 p-4 text-sm text-gray-600">Subscription checkout is available on the Hostelrr website. Open this account in your browser to pay securely.</p>
             : <>
-              {agreementPriced && <div className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950"><div className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">Subscription price · {quoteDetails?.configured_beds ?? overview.bed_count} beds · {periodLabel(quoteDetails?.billing_period)}</div><OwnerPricingBreakdown pricing={quoteDetails} totalAmountInr={preparedPayment?.amountInr}/></div>}
+              {agreementPriced && !lifetimeActive && <div className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950"><div className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">Subscription price · {quoteDetails?.configured_beds ?? overview.bed_count} beds · {periodLabel(quoteDetails?.billing_period)}</div><OwnerPricingBreakdown pricing={quoteDetails} totalAmountInr={preparedPayment?.amountInr}/></div>}
               {!quoting && !quote && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{quoteError || 'Subscription pricing is not configured.'}</div>}
             </>}
 
@@ -224,9 +226,10 @@ export default function Subscription() {
           </div>}
 
           {!isNativeApplication() && <div className="mt-5 flex flex-col gap-3">
-            {!preparedPayment && (agreementPriced || latestPayment?.status === 'pending') && <button disabled={!canStartCheckout || submitting || verifying || quoting || (latestPayment?.status !== 'pending' && !agreementPriced)} onClick={() => void startPayment()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Preparing checkout…' : checkoutLabel}</button>}
+            {lifetimeActive ? <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">No recurring payment is due. This manually recorded subscription is valid through {formatIst(subscription.current_period_end)}.</div>
+              : !preparedPayment && (agreementPriced || latestPayment?.status === 'pending') && <button disabled={!canStartCheckout || submitting || verifying || quoting || (latestPayment?.status !== 'pending' && !agreementPriced)} onClick={() => void startPayment()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Preparing checkout…' : checkoutLabel}</button>}
             {preparedPayment && <><div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">Cashfree order amount reserved by the server: <strong>{formatInr(preparedPayment.amountInr)}</strong>.</div><button disabled={submitting || verifying} onClick={() => void continueToCheckout()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Opening Cashfree…' : `Continue to Cashfree · ${formatInr(preparedPayment.amountInr)}`}</button><button disabled={submitting} onClick={() => { setPreparedPayment(null); setPaymentNotice('Checkout order remains pending and can be resumed later.'); }} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">Review later</button></>}
-            {latestPayment?.cashfree_order_id && <button disabled={verifying} onClick={() => void verifyLatest()} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">{verifying ? 'Checking…' : 'Check payment status'}</button>}
+            {!lifetimeActive && latestPayment?.cashfree_order_id && <button disabled={verifying} onClick={() => void verifyLatest()} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">{verifying ? 'Checking…' : 'Check payment status'}</button>}
           </div>}
         </section>
       </div>
@@ -239,14 +242,14 @@ function OwnerPricingBreakdown({ pricing, totalAmountInr, compact = false }: { p
   if (!pricing) return null;
   const charges = Array.isArray(pricing.additional_charges) ? pricing.additional_charges : [];
   const agreementPayable = pricing.agreement_payable_paise ?? pricing.total_paise;
-  const processingCharge = pricing.payment_processing_charge_paise ?? pricing.included_processing_cost_paise;
+  const includesProcessingCost = pricing.payment_processing_charge_paise != null || pricing.included_processing_cost_paise != null;
   const checkoutTotal = pricing.checkout_total_paise ?? pricing.all_inclusive_subscription_amount_paise;
   return <div className={`space-y-1 ${compact ? 'text-xs text-gray-600' : 'text-sm'}`}>
     {pricing.base_amount_paise != null && <div className="flex justify-between gap-4"><span>Base subscription</span><span>{formatPaise(Number(pricing.base_amount_paise))}</span></div>}
     {charges.map((charge: any, index: number) => <div key={`${charge.name}-${index}`} className="flex justify-between gap-4"><span>{charge.name || 'Additional agreement charge'}</span><span>{formatPaise(Number(charge.amount_paise))}</span></div>)}
     {pricing.discount_amount_paise != null && Number(pricing.discount_amount_paise) > 0 && <div className="flex justify-between gap-4 text-emerald-800"><span>Discount</span><span>−{formatPaise(Number(pricing.discount_amount_paise))}</span></div>}
     {agreementPayable != null && <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-semibold"><span>Agreement payable</span><span>{formatPaise(Number(agreementPayable))}</span></div>}
-    {processingCharge != null && <div className="flex justify-between gap-4"><span>Payment processing charge</span><span>{formatPaise(Number(processingCharge))}</span></div>}
-    <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-bold"><span>Total payable</span><span>{totalAmountInr != null ? formatInr(totalAmountInr) : formatPaise(Number(checkoutTotal))}</span></div>
+    <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-bold"><span>All-inclusive total payable</span><span>{totalAmountInr != null ? formatInr(totalAmountInr) : formatPaise(Number(checkoutTotal))}</span></div>
+    {includesProcessingCost && !compact && <p className="pt-1 text-xs text-gray-600">Payment processing costs are included in this total. No separate payment processing charge is added.</p>}
   </div>;
 }

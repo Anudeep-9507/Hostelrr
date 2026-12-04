@@ -514,6 +514,9 @@ Deno.serve(async (req: Request) => {
           await admin.rpc('enqueue_r2_photo_delete', { p_object_key: intent.object_key, p_reason: 'failed_join_finalize' });
           await admin.rpc('enqueue_r2_photo_delete', { p_object_key: photoPath, p_reason: 'failed_join_finalize' });
         }
+        if (error.code === 'P0005') {
+          return response({ error: error.message }, 409);
+        }
         throw error;
       }
       return response({ requestId: data });

@@ -64,6 +64,19 @@ test('partially paid cycle becomes late after its due date', () => {
   assert.equal(getResidentPaymentStateForDate([cycle], '2025-03-09').paymentStatus, 'late');
 });
 
+test('one-cycle discount clears only discounted balance and leaves next cycle at full rent', () => {
+  const cycles = [
+    { status: 'paid', due_date: '2026-12-04', paid_amount: 6500, discount_amount: 500, total_amount: 7000 },
+    { status: 'pending', due_date: '2027-01-04', paid_amount: 0, discount_amount: 0, total_amount: 7000 },
+  ];
+  assert.deepEqual(getResidentPaymentStateForDate(cycles, '2026-12-04'), {
+    paymentStatus: 'paid',
+    dueAmount: 0,
+    pendingDueToday: false,
+    nextDueDate: '2027-01-04',
+  });
+});
+
 test('partial payment amount cannot exceed outstanding balance', () => {
   assert.equal(isValidPartialPaymentAmount('250', 250), true);
   assert.equal(isValidPartialPaymentAmount(1, 250), true);

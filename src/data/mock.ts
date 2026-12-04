@@ -39,10 +39,12 @@ export interface Resident {
   aadhar?: string;
   monthlyRent?: number;
   currentCycleAmount?: number;
+  currentCycleId?: string;
+  currentCycleBalance?: number;
   rentChangePreviousAmount?: number;
   rentChangeEffectiveDate?: string;
   stayTime?: string | number;
-  paymentHistory?: { id: string | number; date: string; recordedAt?: string; amount: number; status: string; method?: 'UPI' | 'Cash'; title?: string }[];
+  paymentHistory?: { id: string | number; date: string; recordedAt?: string; amount: number; status: string; method?: 'UPI' | 'Cash'; title?: string; cycleAmount?: number; cycleDiscount?: number }[];
   securityDeposit?: number;
   isDepositPaid?: boolean;
   depositPaidDate?: string;
@@ -68,7 +70,7 @@ export interface PastResident {
   photoPath?: string;
   emergencyPhone?: string;
   aadhar?: string;
-  paymentHistory?: { id: string | number; date: string; recordedAt?: string; amount: number; status: string; method?: 'UPI' | 'Cash'; title?: string }[];
+  paymentHistory?: { id: string | number; date: string; recordedAt?: string; amount: number; status: string; method?: 'UPI' | 'Cash'; title?: string; cycleAmount?: number; cycleDiscount?: number }[];
   securityDeposit?: number;
   isDepositPaid?: boolean;
   depositPaidDate?: string;

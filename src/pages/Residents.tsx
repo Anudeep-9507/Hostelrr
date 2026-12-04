@@ -20,6 +20,7 @@ import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
 import { reserveExternalWindow } from '../lib/openExternalUrl';
 import ResidentAvatar from '../components/ResidentAvatar';
 import { openExternalUrl } from '../lib/openExternalUrl';
+import CycleDiscountSummary from '../components/CycleDiscountSummary';
 
 function RentChangeInfo({ resident }: { resident: Resident }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -183,8 +184,8 @@ export default function Residents() {
   });
 
   const { execute: executeMarkPaid, isLoading: isMarkingPaid } = useAsyncAction(async (id: string, method: string, amount?: number, date?: string) => {
-    await markAsPaid(id, method as 'UPI' | 'Cash', amount, date);
-    toast.success('Rent marked as paid');
+    const succeeded = await markAsPaid(id, method as 'UPI' | 'Cash', amount, date);
+    if (!succeeded) return;
     setResidentToMarkPaid(null);
   });
 
@@ -1231,6 +1232,7 @@ export default function Residents() {
                                 <div className="min-w-0">
                                   <p className="text-sm font-semibold text-gray-900">{historyItem.title || 'Rent Payment'}</p>
                                   <p className="text-xs text-gray-500">Paid on {getTransactionDateForDisplay(historyItem.date)}</p>
+                                  <CycleDiscountSummary totalAmount={historyItem.cycleAmount} discountAmount={historyItem.cycleDiscount} className="mt-1" />
                                 </div>
                               </div>
                               <div className="flex flex-row items-center justify-between gap-3 sm:flex-col sm:items-end">

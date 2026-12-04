@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Capacitor } from '@capacitor/core';
 import { FLAGS } from '../core/env';
 import { compareBedLabels, getResidentPaymentStateForDate, getResidentDueDisplayAmount, getRoomBaseRent, getTodayIST } from '../lib/utils';
+import { getBedCapacityLimit } from '../lib/bedCapacity';
 import { logoutCurrentSession } from '../lib/logout';
 import { shouldSignOutAfterUserVerification } from '../lib/authSession';
 
@@ -18,7 +19,7 @@ interface AppContextType {
   pastResidents: PastResident[];
   activities: any[];
   joinRequests: JoinRequest[];
-  markAsPaid: (residentId: string, method?: 'UPI' | 'Cash', partialAmount?: number, paymentDate?: string) => void;
+  markAsPaid: (residentId: string, method?: 'UPI' | 'Cash', partialAmount?: number, paymentDate?: string, discountCycleId?: string, discountAmount?: number) => Promise<boolean>;
   vacateResident: (residentId: string) => void;
   archiveResident: (residentId: string, reason?: string) => void;
   deletePastResident: (residentId: string) => Promise<'deleted' | 'anonymized'>;
@@ -148,10 +149,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const getConfiguredBedCount = () => floors.reduce((count, floor) => count + floor.rooms.reduce((roomCount, room) => roomCount + room.beds.length, 0), 0);
   const exceedsBedCapacity = (nextBedCount: number) => {
-    const configuredLimit = hostelProfile?.total_beds;
-    if (configuredLimit === undefined || configuredLimit === null || configuredLimit === '') return false;
-    const bedLimit = Number(configuredLimit);
-    if (!Number.isFinite(bedLimit) || nextBedCount <= bedLimit) return false;
+    const bedLimit = getBedCapacityLimit(hostelProfile?.total_beds);
+    if (bedLimit === null || nextBedCount <= bedLimit) return false;
     toast.error(`Your configured capacity is ${bedLimit} beds. Contact support to request more beds.`);
     openSupportModal();
     return true;
@@ -623,27 +622,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setJoinRequests(prev => [newRequest, ...prev]);
   };
 
-  const markAsPaid = (residentId: string, method: 'UPI' | 'Cash' = 'UPI', partialAmount?: number, paymentDate?: string) => {
-    // Determine how much to pay
+  const markAsPaid = async (residentId: string, method: 'UPI' | 'Cash' = 'UPI', partialAmount?: number, paymentDate?: string, discountCycleId?: string, discountAmount = 0): Promise<boolean> => {
     const res = residents.find(r => r.id === residentId);
-    if (!res) return;
+    if (!res) {
+      toast.error('Resident not found. Refresh and try again.');
+      return false;
+    }
     const paidValue = partialAmount !== undefined ? partialAmount : getResidentDueDisplayAmount(res, floors);
 
-    // Optimistic Update
-    // ... we can skip detailed optimistic due to refetch ...
-    // Background DB Update
-    import('../lib/supabaseAPI').then(async ({ markAsPaidDb }) => {
-      try {
-        await markAsPaidDb(residentId, paidValue, method, paymentDate);
-        toast.success(`Payment of ₹${paidValue} recorded`);
-        await syncStateWithDb();
-      } catch(e: any) {
-        console.error(e);
-        toast.error(e?.message === 'Payment exceeds the outstanding rent balance.'
-          ? 'Payment is higher than the current outstanding balance. Refresh the resident and retry.'
+    try {
+      const { markAsPaidDb } = await import('../lib/supabaseAPI');
+      await markAsPaidDb(residentId, paidValue, method, paymentDate, discountCycleId, discountAmount);
+    } catch (e: any) {
+      console.error(e);
+      toast.error(e?.message === 'Payment exceeds the outstanding rent balance.'
+        ? 'Payment is higher than the current outstanding balance. Refresh the resident and retry.'
+        : e?.message === 'Payment plus discount must clear the selected cycle balance.'
+          ? 'The current cycle balance changed. Refresh the resident and retry.'
           : 'Failed to record payment');
-      }
-    });
+      return false;
+    }
+
+    toast.success(discountAmount > 0
+      ? `Payment of ₹${paidValue} recorded; ₹${discountAmount} discount applied`
+      : `Payment of ₹${paidValue} recorded`);
+    try {
+      await syncStateWithDb();
+    } catch (e) {
+      console.error('Payment recorded, but refreshing payment data failed:', e);
+      toast.error('Payment recorded. Refresh the page to update the latest balance.');
+    }
+    return true;
   };
 
   const vacateResident = (residentId: string) => {

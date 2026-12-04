@@ -18,6 +18,7 @@ import { reserveExternalWindow } from '../lib/openExternalUrl';
 import { openExternalUrl } from '../lib/openExternalUrl';
 import { CurrencyNumberFlow } from '../components/ui/number-flow';
 import ResidentAvatar from '../components/ResidentAvatar';
+import CycleDiscountSummary from '../components/CycleDiscountSummary';
 
 export const WhatsAppIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="0" className={className}>
@@ -58,6 +59,8 @@ export default function Payments() {
   const [paidUsing, setPaidUsing] = useState<'UPI' | 'Cash'>('UPI');
   const [isPartialPayment, setIsPartialPayment] = useState<boolean>(false);
   const [partialAmount, setPartialAmount] = useState<string>('');
+  const [isCycleDiscount, setIsCycleDiscount] = useState(false);
+  const [discountedCycleAmount, setDiscountedCycleAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState<string>(getTodayIST());
   const [bulkReminderFilter, setBulkReminderFilter] = useState<'All' | 'Pending' | 'Late' | 'Partial'>('All');
 
@@ -65,13 +68,15 @@ export default function Payments() {
     setShowHistory((location.state as any)?.paymentsView === 'history');
   }, [location.state]);
 
-  const { execute: executeMarkPaid, isLoading: isMarkingPaid } = useAsyncAction(async (id: string, method: 'UPI' | 'Cash', amount?: number, date?: string, name?: string, isPartial?: boolean) => {
-    await markAsPaid(id, method, amount, date);
-    toast.success(`${name} marked as ${isPartial && amount ? 'partially ' : ''}paid`);
+  const { execute: executeMarkPaid, isLoading: isMarkingPaid } = useAsyncAction(async (id: string, method: 'UPI' | 'Cash', amount?: number, date?: string, name?: string, isPartial?: boolean, discountCycleId?: string, discountAmount?: number) => {
+    const succeeded = await markAsPaid(id, method, amount, date, discountCycleId, discountAmount);
+    if (!succeeded) return;
     setResidentToMarkPaid(null);
     setPaidUsing('UPI'); // reset default
     setIsPartialPayment(false); // reset default
     setPartialAmount('');
+    setIsCycleDiscount(false);
+    setDiscountedCycleAmount('');
   });
 
   const getDayAndMonth = (dateString: string) => {
@@ -245,6 +250,14 @@ export default function Payments() {
   const paidResidents = activeResidents.filter(r => r.paymentStatus === 'paid');
   const selectedResidentDueAmount = getResidentDueDisplayAmount(residentToMarkPaid, floors);
   const invalidPartialAmount = isPartialPayment && !isValidPartialPaymentAmount(partialAmount, selectedResidentDueAmount);
+  const selectedResidentCurrentCycleBalance = Math.max(0, Number(residentToMarkPaid?.currentCycleBalance) || 0);
+  const discountedCyclePayAmount = Number(discountedCycleAmount);
+  const cycleDiscountAmount = selectedResidentCurrentCycleBalance - discountedCyclePayAmount;
+  const invalidCycleDiscount = isCycleDiscount && (
+    !residentToMarkPaid?.currentCycleId ||
+    cycleDiscountAmount <= 0 ||
+    !isValidPartialPaymentAmount(discountedCycleAmount, selectedResidentCurrentCycleBalance)
+  );
 
   React.useEffect(() => {
     if (!showHistory && filter === 'All') {
@@ -783,7 +796,7 @@ export default function Payments() {
                                       <button onClick={() => handleSendReminder(r)} className="h-10 rounded-full bg-[#28a745] px-4 text-xs font-bold text-white shadow-sm hover:bg-[#218838] flex items-center gap-1.5">
                                         <WhatsAppIcon className="h-3.5 w-3.5" /> Remind
                                       </button>
-                                      <button onClick={() => { setResidentToMarkPaid(r); setPaymentDate(getTodayIST()); }} className="h-10 rounded-full border border-emerald-200 bg-white px-4 text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5">
+                                      <button onClick={() => { setResidentToMarkPaid(r); setPaymentDate(getTodayIST()); setIsPartialPayment(false); setPartialAmount(''); setIsCycleDiscount(false); setDiscountedCycleAmount(''); }} className="h-10 rounded-full border border-emerald-200 bg-white px-4 text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5">
                                         <CheckCircle2 className="h-3.5 w-3.5" /> Mark paid
                                       </button>
                                     </div>
@@ -804,6 +817,7 @@ export default function Payments() {
                                               <div className={cn("flex h-8 w-8 items-center justify-center rounded-[10px]", h.status === 'partial' ? "bg-purple-100 text-purple-600" : "bg-emerald-50 text-emerald-600")}><Check className="h-4 w-4" /></div>
                                               <div>
                                                 <p className="text-sm font-bold text-slate-900">{h.title || 'Rent Payment'}</p>
+                                                <CycleDiscountSummary totalAmount={h.cycleAmount} discountAmount={h.cycleDiscount} className="mt-1" />
                                                 <p className="text-xs text-slate-500">Paid on {getTransactionDateForDisplay(h.date)}</p>
                                               </div>
                                             </div>
@@ -864,7 +878,7 @@ export default function Payments() {
                             {r.paymentStatus !== 'paid' && (
                               <div className="flex gap-2">
                                 <button onClick={() => handleSendReminder(r)} className="h-9 rounded-full bg-[#28a745] px-3 text-xs font-bold text-white hover:bg-[#218838]"><WhatsAppIcon className="mr-1 inline h-3.5 w-3.5" />Remind</button>
-                                <button onClick={() => { setResidentToMarkPaid(r); setPaymentDate(getTodayIST()); }} className="h-9 rounded-full border border-emerald-200 px-3 text-xs font-bold text-emerald-700">Mark paid</button>
+                                <button onClick={() => { setResidentToMarkPaid(r); setPaymentDate(getTodayIST()); setIsPartialPayment(false); setPartialAmount(''); setIsCycleDiscount(false); setDiscountedCycleAmount(''); }} className="h-9 rounded-full border border-emerald-200 px-3 text-xs font-bold text-emerald-700">Mark paid</button>
                               </div>
                             )}
                           </div>
@@ -884,7 +898,7 @@ export default function Payments() {
                                   <div key={item.id} className={cn('flex items-center justify-between gap-3 border-l-4 px-3 py-3', item.status === 'partial' ? 'border-l-purple-500 bg-purple-50' : 'border-l-transparent')}>
                                     <div className="flex min-w-0 items-center gap-2.5">
                                       <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', item.status === 'partial' ? 'bg-purple-100 text-purple-600' : 'bg-emerald-50 text-emerald-600')}><Check className="h-4 w-4" /></div>
-                                      <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{item.title || 'Rent Payment'}</p><p className="text-xs text-slate-500">Paid on {getTransactionDateForDisplay(item.date)}</p></div>
+                                      <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{item.title || 'Rent Payment'}</p><CycleDiscountSummary totalAmount={item.cycleAmount} discountAmount={item.cycleDiscount} className="mt-1" /><p className="text-xs text-slate-500">Paid on {getTransactionDateForDisplay(item.date)}</p></div>
                                     </div>
                                     <div className="shrink-0 text-right"><p className="text-sm font-black tabular-nums text-slate-900">₹{item.amount.toLocaleString('en-IN')}</p><p className={cn('text-xs font-bold capitalize', item.status === 'partial' ? 'text-purple-600' : 'text-emerald-600')}>{item.status}</p></div>
                                   </div>
@@ -1083,6 +1097,7 @@ export default function Payments() {
                               "text-sm font-black text-gray-900",
                               payment.title === 'Security Deposit' && vacated && "line-through text-gray-400"
                             )}>₹{payment.amount.toLocaleString('en-IN')}</span>
+                            <CycleDiscountSummary totalAmount={payment.cycleAmount} discountAmount={payment.cycleDiscount} className="mt-1" />
                           </td>
                         </tr>
                       );
@@ -1128,6 +1143,7 @@ export default function Payments() {
                               "text-sm font-black text-gray-900",
                               payment.title === 'Security Deposit' && vacated && "line-through text-gray-400"
                             )}>₹{payment.amount.toLocaleString('en-IN')}</p>
+                            <CycleDiscountSummary totalAmount={payment.cycleAmount} discountAmount={payment.cycleDiscount} className="mt-1" />
                             <div className={cn(
                               "inline-flex px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider items-center gap-1 mt-1",
                               payment.method === 'Cash' ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
@@ -1292,7 +1308,7 @@ export default function Payments() {
               className="bg-white rounded-t-3xl sm:rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto flex flex-col relative"
             >
               <button 
-                onClick={() => setResidentToMarkPaid(null)}
+                onClick={() => { setResidentToMarkPaid(null); setIsCycleDiscount(false); setDiscountedCycleAmount(''); }}
                 className="absolute top-4 right-4 p-2 bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-gray-900 rounded-full transition-colors z-50"
               >
                 <X className="w-5 h-5" />
@@ -1308,8 +1324,11 @@ export default function Payments() {
                 </p>
 
                 <div className="bg-blue-50 border border-blue-100 rounded-2xl p-5 mb-6 flex flex-col items-center justify-center">
-                  <span className="text-xs font-bold text-blue-600 uppercase tracking-wider mb-1">Amount to Collect</span>
-                  <span className="text-xl sm:text-xl font-black text-blue-700">₹{getResidentDueDisplayAmount(residentToMarkPaid, floors).toLocaleString('en-IN')}</span>
+                  <span className="text-xs font-bold text-blue-600 uppercase tracking-wider mb-1">{isCycleDiscount ? 'Current Cycle Balance' : 'Amount to Collect'}</span>
+                  <span className="text-xl sm:text-xl font-black text-blue-700">₹{(isCycleDiscount ? selectedResidentCurrentCycleBalance : selectedResidentDueAmount).toLocaleString('en-IN')}</span>
+                  {isCycleDiscount && cycleDiscountAmount > 0 && !invalidCycleDiscount && (
+                    <span className="mt-1 text-xs font-semibold text-emerald-700">One-time discount: ₹{cycleDiscountAmount.toLocaleString('en-IN')}</span>
+                  )}
                 </div>
                 <div className="space-y-6">
                   <div>
@@ -1342,6 +1361,55 @@ export default function Payments() {
                     </div>
                   </div>
 
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+                    <label className={cn("flex items-start gap-3", selectedResidentCurrentCycleBalance > 0 && residentToMarkPaid.currentCycleId ? "cursor-pointer" : "cursor-not-allowed opacity-60")}>
+                      <input
+                        type="checkbox"
+                        checked={isCycleDiscount}
+                        disabled={!residentToMarkPaid.currentCycleId || selectedResidentCurrentCycleBalance <= 0}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setIsCycleDiscount(checked);
+                          setIsPartialPayment(false);
+                          setPartialAmount('');
+                          setDiscountedCycleAmount(checked ? String(selectedResidentCurrentCycleBalance) : '');
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        <span className="block text-sm font-bold text-gray-900">Apply one-time discount to current cycle</span>
+                        <span className="mt-0.5 block text-xs leading-relaxed text-gray-600">Discount closes this cycle only. Next cycle keeps full rent.</span>
+                      </span>
+                    </label>
+
+                    {isCycleDiscount && (
+                      <div className="space-y-2 pl-7">
+                        <label className="block text-sm font-medium text-gray-900">Amount to collect for this cycle</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={selectedResidentCurrentCycleBalance}
+                            step={1}
+                            value={discountedCycleAmount}
+                            onChange={(event) => setDiscountedCycleAmount(event.target.value)}
+                            className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-8 pr-4 text-sm font-medium text-gray-900 outline-none transition-all focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                          />
+                        </div>
+                        {invalidCycleDiscount ? (
+                          <p className="text-xs font-medium text-red-700" role="alert">
+                            Enter a whole amount below ₹{selectedResidentCurrentCycleBalance.toLocaleString('en-IN')} so the discount is greater than zero.
+                          </p>
+                        ) : (
+                          <p className="text-xs font-medium text-emerald-800">
+                            Discount for this cycle: ₹{cycleDiscountAmount.toLocaleString('en-IN')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex items-center gap-6 pt-1">
                     <label className="text-sm font-medium text-gray-900">Partial Payment</label>
                     <div className="flex gap-6">
@@ -1350,7 +1418,7 @@ export default function Payments() {
                           type="radio"
                           name="partialPayment"
                           checked={isPartialPayment === true}
-                          onChange={() => setIsPartialPayment(true)}
+                          onChange={() => { setIsPartialPayment(true); setIsCycleDiscount(false); setDiscountedCycleAmount(''); }}
                           className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 focus:ring-blue-500"
                         />
                         <span className="text-sm text-gray-700">Yes</span>
@@ -1445,6 +1513,8 @@ export default function Payments() {
                     setPaidUsing('UPI');
                     setIsPartialPayment(false);
                     setPartialAmount('');
+                    setIsCycleDiscount(false);
+                    setDiscountedCycleAmount('');
                     setPaymentDate(getTodayIST());
                   }}
                   className="px-5 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
@@ -1453,13 +1523,26 @@ export default function Payments() {
                 </button>
                 <button 
                   onClick={() => {
-                    const amountToPay = isPartialPayment && partialAmount ? Number(partialAmount) : undefined;
-                    executeMarkPaid(residentToMarkPaid.id, paidUsing, amountToPay, isPartialPayment ? paymentDate : undefined, residentToMarkPaid.name, isPartialPayment);
+                    const amountToPay = isCycleDiscount
+                      ? discountedCyclePayAmount
+                      : isPartialPayment && partialAmount
+                        ? Number(partialAmount)
+                        : undefined;
+                    executeMarkPaid(
+                      residentToMarkPaid.id,
+                      paidUsing,
+                      amountToPay,
+                      isPartialPayment ? paymentDate : undefined,
+                      residentToMarkPaid.name,
+                      isPartialPayment,
+                      isCycleDiscount ? residentToMarkPaid.currentCycleId : undefined,
+                      isCycleDiscount ? cycleDiscountAmount : undefined,
+                    );
                   }}
-                  disabled={isMarkingPaid || invalidPartialAmount}
+                  disabled={isMarkingPaid || invalidPartialAmount || invalidCycleDiscount}
                   className="px-5 py-2.5 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                  {isMarkingPaid ? 'Confirming...' : (isPartialPayment ? 'Confirm Partial' : 'Confirm Paid')}
+                  {isMarkingPaid ? 'Confirming...' : isCycleDiscount ? 'Confirm Discounted Payment' : isPartialPayment ? 'Confirm Partial' : 'Confirm Paid'}
                 </button>
               </div>
             </motion.div>

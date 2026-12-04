@@ -15,7 +15,7 @@ export default function AddResidentModal({
   onClose: () => void;
   reAddData?: any
 }) {
-  const { addResident, approveJoinRequest, floors, sharingRentMap, securityDeposit, hostelProfile } = useApp();
+  const { addResident, approveJoinRequest, floors, residents, sharingRentMap, securityDeposit, hostelProfile } = useApp();
   const collectsSecurityDeposit = Boolean(hostelProfile?.collectSecurityDeposit ?? Number(hostelProfile?.security_deposit ?? securityDeposit) > 0);
   const [showJoiningInfo, setShowJoiningInfo] = React.useState(true);
 
@@ -246,6 +246,18 @@ export default function AddResidentModal({
     if (!residentData.phone || String(residentData.phone).length !== 10) {
       import('sonner').then(({ toast }) => {
         toast.error('Phone number must be exactly 10 digits');
+      });
+      return;
+    }
+
+    const duplicatePhone = residents.some(resident =>
+      resident.id !== reAddData?.id &&
+      ['active', 'reserved'].includes(resident.status) &&
+      String(resident.phone || '').replace(/\D/g, '').slice(-10) === residentData.phone
+    );
+    if (duplicatePhone) {
+      import('sonner').then(({ toast }) => {
+        toast.error('A resident with this phone number already exists in this hostel');
       });
       return;
     }

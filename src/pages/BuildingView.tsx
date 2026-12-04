@@ -166,8 +166,8 @@ export default function BuildingView() {
 
 
   const { execute: executeMarkPaid, isLoading: isMarkingPaid } = useAsyncAction(async (id: string, method: string, amount?: number, date?: string) => {
-    await markAsPaid(id, method as 'UPI' | 'Cash', amount, date);
-    toast.success('Rent marked as paid');
+    const succeeded = await markAsPaid(id, method as 'UPI' | 'Cash', amount, date);
+    if (!succeeded) return;
     setResidentToMarkPaid(null);
   });
 

@@ -2,6 +2,7 @@ import { supabase } from '../supabaseClient';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { isNativeApplication } from './appUrls';
 import { mapSubscriptionExpiryReminder } from './subscriptionReminder';
+import { getBedCapacityLimit } from './bedCapacity';
 import { Floor, Room, Bed, Resident, JoinRequest } from '../data/mock';
 import { addDaysToDateOnly, addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, formatDate, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
 
@@ -446,6 +447,13 @@ export async function fetchHostelData(userId: string) {
       else if (diffDays > 0) stayTime = `${diffDays} day${diffDays !== 1 ? 's' : ''}`;
     }
 
+    const currentBillingCycle = resCycles
+      .filter((cycle: any) =>
+        String(cycle.cycle_start).slice(0, 10) <= today &&
+        String(cycle.cycle_end).slice(0, 10) >= today
+      )
+      .sort((a: any, b: any) => String(b.cycle_start).localeCompare(String(a.cycle_start)))[0];
+
     return {
       id: r.id,
       name: r.name,
@@ -456,15 +464,11 @@ export async function fetchHostelData(userId: string) {
       monthlyRent: r.monthly_rent || 0,
       rentChangePreviousAmount: r.rent_change_previous_amount ?? undefined,
       rentChangeEffectiveDate: r.rent_change_effective_date || undefined,
-      currentCycleAmount: (() => {
-        const currentCycle = resCycles
-          .filter((cycle: any) =>
-            String(cycle.cycle_start).slice(0, 10) <= today &&
-            String(cycle.cycle_end).slice(0, 10) >= today
-          )
-          .sort((a: any, b: any) => String(b.cycle_start).localeCompare(String(a.cycle_start)))[0];
-        return currentCycle ? Number(currentCycle.total_amount) || 0 : Number(r.monthly_rent) || 0;
-      })(),
+      currentCycleAmount: currentBillingCycle ? Number(currentBillingCycle.total_amount) || 0 : Number(r.monthly_rent) || 0,
+      currentCycleId: currentBillingCycle?.id,
+      currentCycleBalance: currentBillingCycle
+        ? Math.max(0, Number(currentBillingCycle.total_amount) - Number(currentBillingCycle.paid_amount) - Number(currentBillingCycle.discount_amount || 0))
+        : 0,
       paymentStatus,
       pendingDueToday: hasPendingDueToday,
       dueAmount,
@@ -496,7 +500,9 @@ export async function fetchHostelData(userId: string) {
         .filter((p: any) => p.resident_id === r.id)
         .map((p: any) => {
           const cycle = (cyclesData || []).find((c: any) => c.id === p.cycle_id);
-          const isPartial = cycle && (p.amount < cycle.total_amount);
+          const isPartial = cycle && (
+            Number(cycle.paid_amount) + Number(cycle.discount_amount || 0) < Number(cycle.total_amount)
+          );
           return {
             id: p.id,
             date: p.paid_on || p.created_at,
@@ -504,12 +510,14 @@ export async function fetchHostelData(userId: string) {
             amount: p.amount,
             status: isPartial ? 'partial' : 'paid',
             method: (p.method === 'cash' ? 'Cash' : 'UPI') as 'Cash' | 'UPI',
+            cycleAmount: cycle ? Number(cycle.total_amount) || 0 : undefined,
+            cycleDiscount: cycle ? Number(cycle.discount_amount) || 0 : undefined,
             cycleStart: cycle?.cycle_start,
             cycleEnd: cycle?.cycle_end,
             dueDate: cycle?.due_date,
             transactionRef: p.transaction_ref || undefined,
             notes: p.notes || undefined,
-            title: `Rent Payment`
+            title: 'Rent Payment'
           };
         })
         .sort((a: any, b: any) => getTransactionSortTimestamp(b) - getTransactionSortTimestamp(a)),
@@ -562,6 +570,8 @@ export async function fetchHostelData(userId: string) {
           amount: p.amount,
           status: isPartial ? 'partial' : 'paid',
           method: (p.method === 'cash' ? 'Cash' : 'UPI') as 'Cash' | 'UPI',
+          cycleAmount: cycle ? Number(cycle.total_amount) || 0 : undefined,
+          cycleDiscount: cycle ? Number(cycle.discount_amount) || 0 : undefined,
           cycleStart: cycle?.cycle_start,
           cycleEnd: cycle?.cycle_end,
           dueDate: cycle?.due_date,
@@ -1066,11 +1076,18 @@ export async function confirmMoveInDb(
   return data;
 }
 
-export async function markAsPaidDb(residentId: string, amount: number, method: string, paymentDate?: string) {
+export async function markAsPaidDb(
+  residentId: string,
+  amount: number,
+  method: string,
+  paymentDate?: string,
+  discountCycleId?: string,
+  discountAmount = 0,
+) {
   const paidOn = paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(paymentDate)
     ? paymentDate
     : getTodayIST();
-  const storageKey = `hostelrr:rent-payment:${JSON.stringify([residentId, amount, method.toLowerCase(), paidOn])}`;
+  const storageKey = `hostelrr:rent-payment:${JSON.stringify([residentId, amount, method.toLowerCase(), paidOn, discountCycleId || null, discountAmount])}`;
   let requestId: string | null = null;
   try {
     requestId = window.sessionStorage.getItem(storageKey);
@@ -1090,6 +1107,8 @@ export async function markAsPaidDb(residentId: string, amount: number, method: s
     p_amount: amount,
     p_method: method.toLowerCase(),
     p_paid_on: paidOn,
+    p_discount_cycle_id: discountCycleId || null,
+    p_discount_amount: discountAmount,
   });
   if (error) throw error;
 
@@ -1260,7 +1279,7 @@ async function assertHostelBedCapacity(hostelId: string, bedsToAdd: number, beds
   if (hostelResult.error) throw hostelResult.error;
   if (bedsResult.error) throw bedsResult.error;
 
-  const limit = Number(hostelResult.data.total_beds || 0);
+  const limit = getBedCapacityLimit(hostelResult.data.total_beds || 0) ?? 0;
   const currentCount = bedsResult.count || 0;
   const requestedCount = currentCount - bedsToRemove + bedsToAdd;
   if (requestedCount > limit) {

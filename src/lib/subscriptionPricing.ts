@@ -28,6 +28,28 @@ export function percentageDiscountPaise(subtotalPaise: number, basisPoints: numb
   return discount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(discount) : null;
 }
 
+/** Mirrors subscription_payment_cost_quote SQL rounding for positive paise amounts. */
+export function subscriptionPaymentCostQuote(basePaise: number) {
+  if (!Number.isSafeInteger(basePaise) || basePaise < 1 || basePaise > 214748364700) return null;
+  const base = BigInt(basePaise);
+  const roundPositive = (numerator: bigint, denominator: bigint) => (numerator + denominator / 2n) / denominator;
+  const checkout = roundPositive(base * 100000n, 97699n);
+  const includedCost = checkout - base;
+  const fee = roundPositive(checkout * 195n, 10000n);
+  const feeGst = roundPositive(fee * 18n, 100n);
+  const net = checkout - fee - feeGst;
+  const values = [checkout, includedCost, fee, feeGst, net];
+  if (values.some(value => value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))) return null;
+  return {
+    base_subscription_amount_paise: basePaise,
+    included_processing_cost_paise: Number(includedCost),
+    all_inclusive_subscription_amount_paise: Number(checkout),
+    estimated_cashfree_fee_paise: Number(fee),
+    estimated_cashfree_fee_gst_paise: Number(feeGst),
+    estimated_net_settlement_paise: Number(net),
+  };
+}
+
 export function istCalendarDate(value = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 }
