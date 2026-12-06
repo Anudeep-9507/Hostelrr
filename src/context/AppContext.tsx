@@ -24,6 +24,7 @@ interface AppContextType {
   archiveResident: (residentId: string, reason?: string) => void;
   deletePastResident: (residentId: string) => Promise<'deleted' | 'anonymized'>;
   addResident: (residentData: any, isReserved?: boolean) => void;
+  addResidentsBulk: (items: Array<{ bedId: string; roomId: string; residentData: any; isReserved: boolean }>, onProgress?: (completed: number) => void) => Promise<Array<{ bedId: string; success: boolean; error?: string }>>;
   confirmMoveIn: (residentId: string, confirmedDate?: string) => void;
   editResident: (residentId: string, updatedData: any) => Promise<void>;
   removeJoinRequest: (requestId: string) => void;
@@ -791,6 +792,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const addResidentsBulk: AppContextType['addResidentsBulk'] = async (items, onProgress) => {
+    const hostelId = hostelProfile?.id;
+    if (!hostelId) {
+      toast.error('Hostel is not ready. Try again.');
+      return items.map(item => ({ bedId: item.bedId, success: false, error: 'Hostel is not ready.' }));
+    }
+
+    const { addResidentDb } = await import('../lib/supabaseAPI');
+    const results: Array<{ bedId: string; success: boolean; error?: string }> = [];
+    let completed = 0;
+    const batchSize = 8;
+    for (let index = 0; index < items.length; index += batchSize) {
+      const batchResults = await Promise.all(items.slice(index, index + batchSize).map(async item => {
+        try {
+          await addResidentDb(hostelId, item.roomId, item.bedId, item.residentData, item.isReserved);
+          return { bedId: item.bedId, success: true };
+        } catch (error: any) {
+          return { bedId: item.bedId, success: false, error: error?.message || 'Could not add resident.' };
+        }
+      }));
+      results.push(...batchResults);
+      completed += batchResults.length;
+      onProgress?.(completed);
+    }
+
+    const addedCount = results.filter(result => result.success).length;
+    if (addedCount > 0) await syncStateWithDb();
+    const failedCount = results.length - addedCount;
+    if (failedCount === 0) toast.success(`${addedCount} resident${addedCount === 1 ? '' : 's'} added successfully.`);
+    else toast.error(`${addedCount} residents added. ${failedCount} failed; fix those rows and save again.`);
+    return results;
+  };
+
   /**
    * Confirm a reserved resident: atomically transition to active and create first cycle.
    */
@@ -1017,7 +1051,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider value={{
       floors, residents, pastResidents, activities, joinRequests,
-      markAsPaid, vacateResident, archiveResident, deletePastResident, addResident, confirmMoveIn, editResident, removeJoinRequest, approveJoinRequest, rejectJoinRequest, addJoinRequest,
+      markAsPaid, vacateResident, archiveResident, deletePastResident, addResident, addResidentsBulk, confirmMoveIn, editResident, removeJoinRequest, approveJoinRequest, rejectJoinRequest, addJoinRequest,
       activeBuildingFilter, setActiveBuildingFilter,
       activePaymentsFilter, setActivePaymentsFilter,
       globalSelectedResidentId, setGlobalSelectedResidentId,

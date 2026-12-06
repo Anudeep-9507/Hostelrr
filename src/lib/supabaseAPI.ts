@@ -1049,6 +1049,9 @@ export async function addResidentDb(
     p_stay_duration_days: residentData.stayTime ? parseInt(residentData.stayTime as string) : null,
     p_emergency_contact: residentData.emergencyPhone,
     p_aadhar_number: residentData.aadhar,
+    p_area_and_city: residentData.areaAndCity || null,
+    p_state: residentData.state || null,
+    p_country: residentData.country || 'India',
     p_is_reserved: isReserved  // Pass reserved status to RPC
   });
   if (error) throw error;

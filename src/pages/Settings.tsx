@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '../routes/routes';
 import { toast } from 'sonner';
@@ -26,6 +26,9 @@ import {
   Phone,
   Plus,
   Trash2,
+  Users,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -37,6 +40,7 @@ import { DEFAULT_RENT_REMINDER_TEMPLATE, getEditableReminderTemplate, getReminde
 import TemplateEditor from '../components/TemplateEditor';
 import NativePushSettings from '../components/NativePushSettings';
 import { validateUpiAccounts, type UpiAccount } from '../lib/upiPaymentLinkRules';
+import PropertyResidentsList from '../components/PropertyResidentsList';
 
 type SettingsTab = 'hostel' | 'layout' | 'reminders' | 'notifications' | 'security' | 'support';
 
@@ -88,6 +92,10 @@ export default function Settings() {
   const navigate = useNavigate();
   const { hostelProfile, updateHostelProfile, showBedLayout, setShowBedLayout, session, residents, pastResidents, joinRequests, floors, openSupportModal, sharingRentMap, updateRoomSetup, syncStateWithDb } = useApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>('hostel');
+  const [propertyLayoutTab, setPropertyLayoutTab] = useState<'rooms' | 'residents'>('rooms');
+  const [isLayoutFullscreen, setIsLayoutFullscreen] = useState(false);
+  const [useLayoutFullscreenFallback, setUseLayoutFullscreenFallback] = useState(false);
+  const propertyLayoutRef = useRef<HTMLDivElement>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isHostelDetailsDirty, setIsHostelDetailsDirty] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -105,6 +113,30 @@ export default function Settings() {
   const [roomEdits, setRoomEdits] = useState<Record<string, { number: string; sharing: number }>>({});
   const [savingFloorId, setSavingFloorId] = useState<string | null>(null);
   const [expandedFloorId, setExpandedFloorId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const updateFullscreenState = () => setIsLayoutFullscreen(document.fullscreenElement === propertyLayoutRef.current);
+    document.addEventListener('fullscreenchange', updateFullscreenState);
+    return () => document.removeEventListener('fullscreenchange', updateFullscreenState);
+  }, []);
+
+  const togglePropertyLayoutFullscreen = async () => {
+    if (isLayoutFullscreen || useLayoutFullscreenFallback) {
+      if (document.fullscreenElement === propertyLayoutRef.current) await document.exitFullscreen();
+      else setUseLayoutFullscreenFallback(false);
+      return;
+    }
+    const element = propertyLayoutRef.current;
+    if (element?.requestFullscreen) {
+      try {
+        await element.requestFullscreen();
+      } catch {
+        setUseLayoutFullscreenFallback(true);
+      }
+    } else {
+      setUseLayoutFullscreenFallback(true);
+    }
+  };
 
   const saveFloorEdits = async (floorId: string) => {
     const floor = floors.find(item => item.id === floorId);
@@ -604,7 +636,7 @@ export default function Settings() {
     if (activeTab === 'layout') {
       return (
         <motion.section key="layout" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_20px_60px_-32px_rgba(15,23,42,0.28)]">
-          <SectionHeader icon={LayoutGrid} eyebrow="Property structure" title="Rooms & beds" description="Edit room names and sharing directly. Save each row when ready." />
+          <SectionHeader icon={LayoutGrid} eyebrow="Property structure" title="Rooms & residents" description="Set up rooms, then add residents to vacant beds in bulk." />
           <div className="space-y-7 p-5 sm:p-7">
             <div className="grid gap-4 sm:grid-cols-3">
               {[[numFloors, 'Floors', 'bg-[#155dfc]/10 text-[#155dfc]'], [numRooms, 'Rooms', 'bg-violet-50 text-violet-600'], [numBeds, 'Beds', 'bg-cyan-50 text-cyan-600']].map(([value, label, colors]) => <div key={label} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-5"><div className={cn('mb-6 flex h-10 w-10 items-center justify-center rounded-xl text-sm font-black', colors as string)}><LayoutGrid size={18} /></div><p className="text-3xl font-black tracking-tight text-slate-900">{value}</p><p className="mt-1 text-sm font-semibold text-slate-500">{label}</p></div>)}
@@ -616,7 +648,15 @@ export default function Settings() {
               </div>
               <button type="button" aria-label="Toggle bed layout" onClick={() => setShowBedLayout(!showBedLayout)} className={cn('relative ml-2 h-6 w-11 rounded-full transition-colors', showBedLayout ? 'bg-[#155dfc]' : 'bg-slate-300')}><span className={cn('absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform', showBedLayout ? 'left-6' : 'left-1')} /></button>
             </div>
-            <div className="space-y-5 border-t border-slate-100 pt-6">
+            <div ref={propertyLayoutRef} className={cn('border-t border-slate-100 pt-5', useLayoutFullscreenFallback && 'fixed inset-0 z-[100] overflow-y-auto bg-white p-4 sm:p-6', isLayoutFullscreen && 'overflow-y-auto bg-white p-4 sm:p-6')}>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div role="tablist" aria-label="Property layout" className="flex w-full gap-1 rounded-xl bg-slate-100 p-1 sm:w-fit">
+                <button type="button" role="tab" aria-selected={propertyLayoutTab === 'rooms'} onClick={() => setPropertyLayoutTab('rooms')} className={cn('inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold transition sm:flex-none', propertyLayoutTab === 'rooms' ? 'bg-white text-[#155dfc] shadow-sm' : 'text-slate-500 hover:text-slate-800')}><LayoutGrid size={16} /> Rooms</button>
+                <button type="button" role="tab" aria-selected={propertyLayoutTab === 'residents'} onClick={() => setPropertyLayoutTab('residents')} className={cn('inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold transition sm:flex-none', propertyLayoutTab === 'residents' ? 'bg-white text-[#155dfc] shadow-sm' : 'text-slate-500 hover:text-slate-800')}><Users size={16} /> Residents</button>
+              </div>
+              <button type="button" onClick={() => void togglePropertyLayoutFullscreen()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">{isLayoutFullscreen || useLayoutFullscreenFallback ? <Minimize2 size={16} /> : <Maximize2 size={16} />}{isLayoutFullscreen || useLayoutFullscreenFallback ? 'Exit full screen' : 'Full screen'}</button>
+              </div>
+              {propertyLayoutTab === 'rooms' ? <div className="space-y-5">
               <div><h3 className="text-base font-extrabold text-slate-900">Room list</h3><p className="mt-1 text-sm text-slate-500">Open a floor to edit its rooms. Save changes once per floor.</p></div>
               {floors.map(floor => (
                 <section key={floor.id} className="overflow-hidden rounded-2xl border border-slate-200">
@@ -643,6 +683,7 @@ export default function Settings() {
                   </div>}
                 </section>
               ))}
+              </div> : <PropertyResidentsList />}
             </div>
             <div className="flex flex-col gap-3 border-t border-slate-100 pt-6 sm:flex-row"><button onClick={() => navigate(ROUTES.rooms.path)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#104bc9]">Manage rooms & beds <ChevronRight size={16} /></button></div>
           </div>
