@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getBillingMonths, getConfirmedSubscriptionPeriod, isSubscriptionRenewalWindowOpen, istCalendarDateBoundary, parseInrToPaise, parsePercentageBasisPoints, percentageDiscountPaise } from '../src/lib/subscriptionPricing';
+import { getAgreementChargeValidity, getBillingMonths, getConfirmedSubscriptionPeriod, isSubscriptionRenewalWindowOpen, istCalendarDateBoundary, parseInrToPaise, parsePercentageBasisPoints, percentageDiscountPaise } from '../src/lib/subscriptionPricing';
 import { normalizeMonthlyRecurringRevenue } from '../supabase/functions/_shared/subscriptionPricing';
 
 test('billing periods map to the supported calendar-month durations', () => {
@@ -23,6 +23,22 @@ test('percentage discounts round once to the nearest whole paise', () => {
 
 test('discount date boundaries include the selected IST end date', () => {
   assert.equal(new Date(istCalendarDateBoundary('2026-12-31', 1)).toISOString(), '2026-12-31T18:30:00.000Z');
+});
+
+test('agreement charge validity handles all-time toggles and inclusive IST date ranges safely', () => {
+  assert.deepEqual(getAgreementChargeValidity(true, '', ''), {
+    valid_all_time: true, valid_starts_at: null, valid_ends_at: null,
+  });
+  assert.deepEqual(getAgreementChargeValidity(false, '', ''), {
+    valid_all_time: false, valid_starts_at: null, valid_ends_at: null,
+  });
+  assert.deepEqual(getAgreementChargeValidity(false, '2026-12-05', '2026-12-05'), {
+    valid_all_time: false,
+    valid_starts_at: '2026-12-05T00:00:00+05:30',
+    valid_ends_at: '2026-12-06T00:00:00+05:30',
+  });
+  assert.equal(getAgreementChargeValidity(false, '2026-12-06', '2026-12-05').valid_starts_at, null);
+  assert.equal(getAgreementChargeValidity(false, 'invalid', '2026-12-05').valid_ends_at, null);
 });
 
 test('renewal opens during the final three IST calendar days', () => {

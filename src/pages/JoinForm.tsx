@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { CheckCircle2, Image as ImageIcon, Phone } from 'lucide-react';
+import { CheckCircle2, Image as ImageIcon, LoaderCircle, Phone } from 'lucide-react';
 import { fetchPublicHostelForJoin, submitJoinRequestWithPhoto } from '../lib/supabaseAPI';
+import { getWhatsAppUrl } from '../lib/utils';
+import { openExternalUrl } from '../lib/openExternalUrl';
 import { toast } from 'sonner';
 
 type TurnstileApi = {
@@ -56,14 +58,19 @@ export default function JoinForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRequiredFieldsValid, setIsRequiredFieldsValid] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const formErrorRef = useRef<HTMLDivElement>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const formRef = useRef<HTMLFormElement>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState('');
+  const photoErrorRef = useRef<HTMLParagraphElement>(null);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileError, setTurnstileError] = useState('');
   const [turnstileLoading, setTurnstileLoading] = useState(false);
+  const [turnstileRetrying, setTurnstileRetrying] = useState(false);
+  const turnstileErrorRef = useRef<HTMLParagraphElement>(null);
   const [turnstileAttempt, setTurnstileAttempt] = useState(0);
+  const turnstileErrorCount = useRef(0);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
   const turnstileSiteKey = import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '';
@@ -74,6 +81,7 @@ export default function JoinForm() {
   const hostelName = hostel?.hostelName || 'Hostel';
   const hostelId = hostel?.id;
   const ownerPhone = hostel?.contactPhone?.replace(/[^\d+]/g, '') || '';
+  const ownerWhatsAppUrl = getWhatsAppUrl(ownerPhone, `Hello, I'm interested in joining ${hostelName}.`);
 
   const areJoinFormFieldsValid = (form: HTMLFormElement) => {
     const formData = new FormData(form);
@@ -119,10 +127,36 @@ export default function JoinForm() {
     : null;
 
   useEffect(() => {
+    if (!errorMsg || Object.keys(fieldErrors).length) return;
+    const frame = window.requestAnimationFrame(() => {
+      formErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [errorMsg, fieldErrors]);
+
+  useEffect(() => {
+    if (!photoError) return;
+    const frame = window.requestAnimationFrame(() => {
+      photoErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [photoError]);
+
+  useEffect(() => {
+    if (!turnstileError || turnstileRetrying) return;
+    const frame = window.requestAnimationFrame(() => {
+      turnstileErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [turnstileError, turnstileRetrying]);
+
+  useEffect(() => {
     if (!photoFile) return;
     let cancelled = false;
     setTurnstileToken('');
     setTurnstileError('');
+    setTurnstileRetrying(false);
+    turnstileErrorCount.current = 0;
     if (!turnstileSiteKey) {
       setTurnstileLoading(false);
       setTurnstileError('Photo verification is not configured. Please try again later.');
@@ -135,11 +169,28 @@ export default function JoinForm() {
         sitekey: turnstileSiteKey,
         action: 'join_photo_upload',
         appearance: 'always',
-        callback: (token: string) => { setTurnstileToken(token); setTurnstileError(''); },
-        'expired-callback': () => { setTurnstileToken(''); setTurnstileError('Verification expired. Complete it again.'); },
+        retry: 'auto',
+        'retry-interval': 4000,
+        callback: (token: string) => {
+          turnstileErrorCount.current = 0;
+          setTurnstileToken(token);
+          setTurnstileError('');
+          setTurnstileRetrying(false);
+        },
+        'expired-callback': () => { setTurnstileToken(''); setTurnstileRetrying(false); setTurnstileError('Verification expired. Complete it again.'); },
         'error-callback': (code?: string) => {
           setTurnstileToken('');
-          setTurnstileError(`Photo verification failed${code ? ` (${code})` : ''}. Reload the page and try again.`);
+          const errorCode = String(code || '');
+          const retryableChallengeFailure = /^(300|600)/.test(errorCode);
+          if (retryableChallengeFailure && turnstileErrorCount.current < 2) {
+            turnstileErrorCount.current += 1;
+            setTurnstileRetrying(true);
+            setTurnstileError('Cloudflare verification hit a temporary challenge issue. Retrying automatically…');
+            return false;
+          }
+          setTurnstileRetrying(false);
+          setTurnstileError(`Photo verification failed${code ? ` (${code})` : ''}. Try again, or disable VPN/content blockers and use another network.`);
+          return true;
         },
       });
       setTurnstileLoading(false);
@@ -277,7 +328,10 @@ export default function JoinForm() {
 
       setSubmitted(true);
     } catch (error: any) {
-      const message = error?.message || 'Failed to submit joining request';
+      const rawMessage = error?.message || 'Failed to submit joining request';
+      const message = /P0005|already registered with this hostel|active resident with phone .* already exists/i.test(rawMessage)
+        ? 'This phone number is already registered with this hostel. Please contact the hostel owner if you need help.'
+        : rawMessage;
       setErrorMsg(message);
       toast.error(message);
     } finally {
@@ -329,13 +383,32 @@ export default function JoinForm() {
             <h2 className="text-xl font-bold text-gray-900 mb-1">Apply for Stay</h2>
             <p className="text-sm text-gray-500 mb-6">Fill your details and submit your request. We'll get back to you soon.</p>
             {ownerPhone && (
-              <a
-                href={`tel:${ownerPhone}`}
-                className="mb-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
-              >
-                <Phone className="h-4 w-4" />
-                Call Owner
-              </a>
+              <div className="mb-6 flex flex-wrap gap-2">
+                <a
+                  href={`tel:${ownerPhone}`}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                >
+                  <Phone className="h-4 w-4" />
+                  Call Owner
+                </a>
+                {ownerWhatsAppUrl && (
+                  <a
+                    href={ownerWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void openExternalUrl(event.currentTarget.href, true).catch(() => toast.error('Could not open WhatsApp.'));
+                    }}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                  >
+                    <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.878-.788-1.487-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z"/>
+                    </svg>
+                    WhatsApp Owner
+                  </a>
+                )}
+              </div>
             )}
 
             <form ref={formRef} onSubmit={handleSubmit} onChange={clearFieldError} noValidate className="space-y-5">
@@ -343,7 +416,7 @@ export default function JoinForm() {
                 <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 text-sm text-gray-600">Loading hostel details…</div>
               )}
               {errorMsg && (
-                <div role="alert" className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm font-medium text-red-600">
+                <div ref={formErrorRef} role="alert" className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm font-medium text-red-600">
                   {errorMsg}
                 </div>
               )}
@@ -374,9 +447,12 @@ export default function JoinForm() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-gray-900 block">Phone <span className="text-red-500">*</span></label>
+                  <label className="text-sm font-medium text-gray-900 block">WhatsApp Number <span className="text-red-500">*</span></label>
                   <div className="flex">
-                    <span className="inline-flex items-center px-4 rounded-l-xl border border-r-0 border-gray-200 bg-white text-gray-500 sm:text-sm font-medium">
+                    <span className="inline-flex items-center gap-1.5 px-3 rounded-l-xl border border-r-0 border-gray-200 bg-white text-gray-500 sm:text-sm font-medium">
+                      <svg aria-hidden="true" className="h-4 w-4 text-emerald-600" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.878-.788-1.487-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z"/>
+                      </svg>
                       +91
                     </span>
                     <input
@@ -455,7 +531,7 @@ export default function JoinForm() {
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-gray-900 block">Occupation <span className="text-red-500">*</span></label>
                 <div className="grid grid-cols-3 gap-2">
-                  {['Student', 'Employee', 'Other'].map((type) => (
+                  {['Employee', 'Student', 'Other'].map((type) => (
                     <label key={type} className="cursor-pointer">
                       <input
                         type="radio"
@@ -571,6 +647,9 @@ export default function JoinForm() {
                     </div>
                   </div>
                   <label className="relative inline-flex items-center px-4 py-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-xs font-bold text-gray-700 shadow-sm cursor-pointer transition-all hover:bg-gray-50 shrink-0">
+                    {photoFile && !turnstileToken && (turnstileLoading || turnstileRetrying || !turnstileError) && (
+                      <LoaderCircle aria-hidden="true" className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    )}
                     {photoFile ? 'Replace' : 'Upload'}
                     <input
                       type="file"
@@ -607,7 +686,7 @@ export default function JoinForm() {
                   </label>
                 </div>
                 {photoError && (
-                  <p className="mt-1.5 text-sm text-red-600 flex items-center gap-1">
+                  <p ref={photoErrorRef} className="mt-1.5 text-sm text-red-600 flex items-center gap-1">
                     <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/></svg>
                     {photoError}
                   </p>
@@ -616,14 +695,14 @@ export default function JoinForm() {
                 {photoFile && <div className="mt-3 space-y-1">
                   <div ref={turnstileContainer} className="min-h-[65px]" />
                   {turnstileLoading && <p className="text-xs text-gray-500">Loading photo verification…</p>}
-                  {turnstileError && <p role="alert" className="text-xs text-red-600">{turnstileError}</p>}
+                  {turnstileError && <p ref={turnstileErrorRef} role="alert" className="text-xs text-red-600">{turnstileError}</p>}
                   {turnstileError && turnstileSiteKey && (
                     <button
                       type="button"
                       onClick={() => setTurnstileAttempt((attempt) => attempt + 1)}
                       className="text-xs font-semibold text-indigo-700 underline"
                     >
-                      Reload verification
+                      Retry verification
                     </button>
                   )}
                   {!turnstileError && !turnstileLoading && !turnstileToken && (
@@ -643,8 +722,15 @@ export default function JoinForm() {
                 <p className="text-center text-xs text-gray-400 mt-4">
                   Powered by <span className="font-semibold text-gray-500">Hostelrr</span>
                 </p>
-                <p className="text-center text-xs text-gray-400 mt-1">
-                  For free demo, contact 7330744800 or <a href="mailto:hostelrr.support@gmail.com" className="font-semibold text-blue-600 hover:underline">hostelrr.support@gmail.com</a>
+                <p className="text-center text-xs text-gray-400 mt-1 inline-flex w-full flex-wrap items-center justify-center gap-1">
+                  <span>For free demo, contact</span>
+                  <span className="inline-flex items-center gap-1">
+                    <svg aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.878-.788-1.487-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z"/>
+                    </svg>
+                    7330744800
+                  </span>
+                  <span>or <a href="mailto:hostelrr.support@gmail.com" className="font-semibold text-blue-600 hover:underline">hostelrr.support@gmail.com</a></span>
                 </p>
               </div>
             </form>

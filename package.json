@@ -37,6 +37,8 @@
     "@supabase/supabase-js": "^2.105.3",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
+    "capacitor-plugin-cashfree-pg": "^0.1.0",
+    "cashfree-pg-api-contract": "^2.2.0",
     "clsx": "^2.1.1",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",

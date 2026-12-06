@@ -155,21 +155,22 @@ export default function AddResidentModal({
     setSelectedBedId(firstBed?.id || '');
   }, [isOpen, reAddData?.roomId, floors, availableSharingTypes, selectedSharingType, selectedRoomId, selectedBedId]);
 
-  // Derived pre-filled rent from room's baseRent or sharingRentMap
+  // Use the hostel's configured sharing rent as the default, falling back to
+  // a room-specific rent only when no sharing-level amount is configured.
   const prefilledRent = React.useMemo(() => {
     const targetRoomId = selectedRoomId;
     if (!targetRoomId) return '';
     for (const floor of floors) {
       const room = floor.rooms.find(r => r.id === targetRoomId);
       if (room) {
-        if (room.baseRent) return String(room.baseRent);
-        if (sharingRentMap && sharingRentMap[room.beds.length]) {
-          return String(sharingRentMap[room.beds.length]);
-        }
+        const sharing = Number(selectedSharingType || room.beds.length);
+        const configuredRent = Number(sharingRentMap?.[sharing]) || 0;
+        if (configuredRent > 0) return String(configuredRent);
+        if (Number(room.baseRent) > 0) return String(room.baseRent);
       }
     }
     return '';
-  }, [selectedRoomId, floors, sharingRentMap]);
+  }, [selectedRoomId, selectedSharingType, floors, sharingRentMap]);
 
   React.useEffect(() => {
     let isActive = true;

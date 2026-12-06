@@ -51,7 +51,7 @@ interface AppContextType {
   setGlobalSelectedRoomId: (id: string | null) => void;
   addRoom: (floorId: string, roomData: { number: string; numBeds: number; baseRent?: string; layoutId?: string }) => Promise<boolean>;
   editRoomBeds: (floorId: string, roomId: string, numBeds: number, layoutId?: string) => Promise<boolean>;
-  updateRoomSetup: (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => Promise<boolean>;
+  updateRoomSetup: (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string, quiet?: boolean) => Promise<boolean>;
   moveBeds: (sourceRoomId: string, targetRoomId: string, bedIdsToMove: string[]) => Promise<void>;
   deleteRoom: (floorId: string, roomId: string) => void;
   copyFloorLayout: (sourceFloorId: string, targetFloorId: string) => Promise<boolean>;
@@ -229,6 +229,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setJoinRequests(result.joinRequests || []);
             setDashboardStats(result.dashboardStats || null);
             setSubscriptionOverview(result.subscriptionOverview || null);
+            setSharingRentMap(result.sharingRentMap || {});
+            localStorage.setItem('hostelrr_sharing_rent_map', JSON.stringify(result.sharingRentMap || {}));
             setIsOnboardingComplete(true);
             localStorage.setItem('hostelrr_onboarding', 'true');
             localStorage.setItem(`hostelrr_onboarding:${userId}`, 'true');
@@ -375,6 +377,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setJoinRequests(result.joinRequests || []);
           setDashboardStats(result.dashboardStats || null);
           setSubscriptionOverview(result.subscriptionOverview || null);
+          setSharingRentMap(result.sharingRentMap || {});
+          localStorage.setItem('hostelrr_sharing_rent_map', JSON.stringify(result.sharingRentMap || {}));
         }
       }
     } catch (e) {
@@ -479,6 +483,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setActivities(result.activities || []);
           setDashboardStats(result.dashboardStats || null);
           setSubscriptionOverview(result.subscriptionOverview || null);
+          setSharingRentMap(result.sharingRentMap || {});
+          localStorage.setItem('hostelrr_sharing_rent_map', JSON.stringify(result.sharingRentMap || {}));
         }
       }
     } catch (e: any) {
@@ -490,8 +496,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const rentMap: Record<number, number> = {};
     if (data.sharingConfigs) {
       data.sharingConfigs.forEach((sc: any) => {
-        if (sc.sharing && sc.rent) {
-          rentMap[sc.sharing] = parseInt(sc.rent);
+        const sharing = Number(sc.sharing);
+        if (Number.isFinite(sharing) && sharing > 0) {
+          rentMap[sharing] = parseInt(String(sc.rent || '0'), 10) || 0;
         }
       });
     }
@@ -819,7 +826,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
   };
-  const updateRoomSetup = async (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string) => {
+  const updateRoomSetup = async (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string, quiet = false) => {
     const currentRoom = floors.flatMap(floor => floor.rooms).find(room => room.id === roomId);
     if (currentRoom && exceedsBedCapacity(getConfiguredBedCount() + Math.max(0, numBeds - currentRoom.beds.length))) return false;
     // Optimistic Update
@@ -859,14 +866,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     try {
         const { supabase } = await import('../supabaseClient');
-        const { data: currentBeds, error: bedErr } = await supabase.from('beds').select('id').eq('room_id', roomId);
+        const { data: currentBeds, error: bedErr } = await supabase.from('beds').select('id, status').eq('room_id', roomId);
         if (bedErr) console.error('updateRoomSetup: bed fetch error', bedErr);
         const currentCount = currentBeds ? currentBeds.length : 0;
         const toAdd = Math.max(0, numBeds - currentCount);
-        const toRemove = numBeds < currentCount && currentBeds ? currentBeds.slice(numBeds).map(b => b.id) : [];
+        const occupiedCount = currentBeds?.filter(b => b.status !== 'vacant').length || 0;
+        if (numBeds < occupiedCount) throw new Error(`This room has ${occupiedCount} occupied or reserved bed(s). Choose at least ${occupiedCount} sharing.`);
+        const toRemove = numBeds < currentCount && currentBeds
+          ? currentBeds.filter(b => b.status === 'vacant').slice(0, currentCount - numBeds).map(b => b.id)
+          : [];
         const { updateRoomSetupDb } = await import('../lib/supabaseAPI');
         await updateRoomSetupDb(roomId, { number: newNumber, baseRent: baseRent || 0, layoutId: layoutId || null }, { bedsToAdd: toAdd, bedsToRemove: toRemove });
-        toast.success('Room configuration saved');
+        if (!quiet) toast.success('Room configuration saved');
         await syncStateWithDb();
         return true;
     } catch (e) {
@@ -1038,6 +1049,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setJoinRequests(result.joinRequests || []);
                 setDashboardStats(result.dashboardStats || null);
                 setSubscriptionOverview(result.subscriptionOverview || null);
+                setSharingRentMap(result.sharingRentMap || {});
+                localStorage.setItem('hostelrr_sharing_rent_map', JSON.stringify(result.sharingRentMap || {}));
                 setIsOnboardingComplete(true);
               }
               setIsDataLoading(false);

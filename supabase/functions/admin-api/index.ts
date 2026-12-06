@@ -151,7 +151,7 @@ Deno.serve(async (request: Request) => {
     }
 
     if (action === 'users' || action === 'dashboard' || action === 'admins') {
-      const [authUsers, profiles, hostels, rooms, beds, residents, subscriptions, agreements, revisions, cashfreeOrders, logs, activityLogs] = await Promise.all([
+      const [authUsers, profiles, hostels, rooms, beds, residents, subscriptions, agreements, revisions, cashfreeOrders, lifetimePayments, logs, activityLogs] = await Promise.all([
         allAuthUsers(), checked(db.from('users').select('id,name,email,phone,created_at')),
         checked(db.from('hostels').select('id,user_id,name,city,state,total_beds,number_of_floors,property_type,created_at').order('created_at', { ascending: false })),
         checked(db.from('rooms').select('id,hostel_id')),
@@ -161,6 +161,7 @@ Deno.serve(async (request: Request) => {
         checked(db.from('hostel_subscription_agreements').select('id,hostel_id,enabled')),
         checked(db.from('hostel_subscription_agreement_revisions').select('id,agreement_id,revision_number,status,effective_from,configured_beds,price_per_bed_paise,billing_period,trial_days,additional_charges,discount_enabled,discount_type,discount_percentage,discount_amount_paise,discount_all_time,discount_starts_at,discount_ends_at').order('revision_number', { ascending: false })),
         checked(db.from('subscription_cashfree_orders').select('id,hostel_id,subscription_id,hostel_name_snapshot,amount_inr,currency,billing_days,billing_months,billing_period,status,last_payment_status,cashfree_order_id,cf_payment_id,paid_at,created_at,order_expiry_time,pricing_snapshot').order('created_at', { ascending: false }).limit(1000)),
+        checked(db.from('subscription_lifetime_payments').select('id,hostel_id,hostel_name_snapshot,amount_paise,started_at,ends_at,created_at').order('created_at', { ascending: false }).limit(1000)),
         checked(db.from('subscription_admin_audit').select('id,admin_id,action,entity_type,entity_id,metadata,created_at').order('created_at', { ascending: false }).limit(12)),
         checked(db.from('activity_logs').select('hostel_id,created_at').order('created_at', { ascending: false }).limit(5000)),
       ]);
@@ -220,6 +221,15 @@ Deno.serve(async (request: Request) => {
         payment_pending: pendingPaymentHostels.has(s.hostel_id), hostel: hostelMap.get(s.hostel_id) }));
       const legacyPaymentRows: any[] = [];
       const paymentRows = cashfreeOrders.map((p: any) => ({ ...p, hostel: hostelMap.get(p.hostel_id) || { name: p.hostel_name_snapshot } }));
+      const lifetimePaymentRows = lifetimePayments.map((payment: any) => ({
+        ...payment,
+        amount_inr: Number(payment.amount_paise) / 100,
+        billing_period: 'lifetime',
+        status: 'paid',
+        paid_at: payment.started_at,
+        source: 'lifetime',
+        hostel: hostelMap.get(payment.hostel_id) || { name: payment.hostel_name_snapshot },
+      }));
       const auditRows = logs.map((row: any) => ({ ...row, admin_email: authMap.get(row.admin_id)?.email || 'Administrator' }));
       if (action === 'users') return response({ owners });
       if (action === 'admins') return response({ admins: authUsers.filter((u: any) => u.app_metadata?.platform_role === 'admin').sort((a: any, b: any) => b.created_at.localeCompare(a.created_at)).map((u: any) => ({ id: u.id, email: u.email, created_at: u.created_at, last_sign_in_at: u.last_sign_in_at, status: u.banned_until && new Date(u.banned_until) > new Date() ? 'suspended' : 'active' })) });
@@ -227,7 +237,7 @@ Deno.serve(async (request: Request) => {
       const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
       const istMonth = (value: string) => { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date(value)); return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}`; };
       const ownerGrowth = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); return { month: key, owners: owners.filter(o => istMonth(o.created_at) === key).length, hostels: hostelRows.filter(h => istMonth(h.created_at) === key).length }; });
-      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const paidCashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key); const cashfree = paidCashfree.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const estimatedCashfreeFee = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0); const estimatedCashfreeFeeGst = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); return { month: key, amount: cashfree + upi, cashfree, upi, estimated_cashfree_fee: estimatedCashfreeFee, estimated_cashfree_fee_gst: estimatedCashfreeFeeGst }; });
+      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const paidCashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key); const cashfree = paidCashfree.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const estimatedCashfreeFee = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0); const estimatedCashfreeFeeGst = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); const lifetime = lifetimePaymentRows.filter(p => p.paid_at && istMonth(p.paid_at) === key).reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); return { month: key, amount: cashfree + upi + lifetime, cashfree, upi, lifetime, estimated_cashfree_fee: estimatedCashfreeFee, estimated_cashfree_fee_gst: estimatedCashfreeFeeGst }; });
       const daysFromNow = (value: string | null | undefined) => value ? (new Date(value).getTime() - now) / 86400000 : Infinity;
       const activePaid = enrichedSubs.filter(s => withStatus(s) === 'active');
       const recurringMrr = activePaid.reduce((sum, s) => {
@@ -252,14 +262,15 @@ Deno.serve(async (request: Request) => {
           trials_expiring_3_days: enrichedSubs.filter(s => withStatus(s) === 'trialing' && daysFromNow(s.trial_ends_at) >= 0 && daysFromNow(s.trial_ends_at) <= 3).length,
           subscriptions_expiring_3_days: activePaid.filter(s => daysFromNow(s.current_period_end) >= 0 && daysFromNow(s.current_period_end) <= 3).length,
           mrr: Math.round(recurringMrr),
-          verified_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
+          verified_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + lifetimePaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           collected_cashfree_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
+          collected_lifetime_revenue: lifetimePaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
           estimated_cashfree_fee: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0),
           estimated_cashfree_fee_gst: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0),
           estimated_cashfree_net_settlement: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_net_settlement_paise || 0) / 100, 0),
           collected_manual_upi_revenue: legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           pending_revenue: paymentRows.filter(p => p.status === 'pending').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) },
-        ownerGrowth, revenue, subscriptions: enrichedSubs, payments: paymentRows, historical_upi_payments: legacyPaymentRows, hostels: hostelRows,
+        ownerGrowth, revenue, subscriptions: enrichedSubs, payments: paymentRows, lifetime_payments: lifetimePaymentRows, historical_upi_payments: legacyPaymentRows, hostels: hostelRows,
         recentOwners: owners.slice().sort((a,b) => b.created_at.localeCompare(a.created_at)).slice(0, 6), audit: auditRows,
         subscriptionDistribution: ['active','trialing','expired','suspended','cancelled'].map(status => ({ status, count: enrichedSubs.filter(s => withStatus(s) === status).length })),
 
@@ -359,6 +370,57 @@ Deno.serve(async (request: Request) => {
       if (!['admin_login', 'admin_logout'].includes(event)) return response({ error: 'Unsupported administrator event' }, 400);
       await log(event, 'platform');
       return response({ success: true });
+    }
+
+    if (action === 'sidebar_counts') {
+      const [hostels, subscriptions, pendingPayments, demoRequests] = await Promise.all([
+        checked(db.from('hostels').select('id')),
+        checked(db.from('hostel_subscriptions').select('hostel_id')),
+        db.from('subscription_cashfree_orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+        db.from('demo_requests').select('id', { count: 'exact', head: true }),
+      ]);
+      if (pendingPayments.error) throw pendingPayments.error;
+      if (demoRequests.error) throw demoRequests.error;
+      const subscribedHostelIds = new Set(subscriptions.map((subscription: any) => subscription.hostel_id));
+      return response({
+        awaiting_subscriptions: hostels.filter((hostel: any) => !subscribedHostelIds.has(hostel.id)).length,
+        pending_payments: pendingPayments.count || 0,
+        demo_requests: demoRequests.count || 0,
+      });
+    }
+
+    if (action === 'global_search') {
+      const query = String(params.query || '').replace(/[%_*,()\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (query.length < 2) return response({ results: [] });
+      const pattern = `%${query}%`;
+      const [hostelNames, hostelLocations, ownerNames, ownerEmails, ownerPhones] = await Promise.all([
+        checked(db.from('hostels').select('id,user_id,name,city,state').ilike('name', pattern).limit(8)),
+        checked(db.from('hostels').select('id,user_id,name,city,state').or(`city.ilike.${pattern},state.ilike.${pattern}`).limit(8)),
+        checked(db.from('users').select('id,name,email,phone').ilike('name', pattern).limit(8)),
+        checked(db.from('users').select('id,name,email,phone').ilike('email', pattern).limit(8)),
+        checked(db.from('users').select('id,name,email,phone').ilike('phone', pattern).limit(8)),
+      ]);
+      const uniqueById = (rows: any[]) => [...new Map(rows.map(row => [row.id, row])).values()];
+      const owners = uniqueById([...ownerNames, ...ownerEmails, ...ownerPhones]);
+      const directHostels = uniqueById([...hostelNames, ...hostelLocations]);
+      const ownerIds = [...new Set([...owners.map(owner => owner.id), ...directHostels.map(hostel => hostel.user_id)])];
+      const [hostelsByOwner, ownerProfiles] = await Promise.all([
+        ownerIds.length ? checked(db.from('hostels').select('id,user_id,name,city,state').in('user_id', ownerIds).limit(40)) : Promise.resolve([]),
+        ownerIds.length ? checked(db.from('users').select('id,name,email,phone').in('id', ownerIds)) : Promise.resolve([]),
+      ]);
+      const allHostels = uniqueById([...directHostels, ...hostelsByOwner]);
+      const profilesById = new Map(ownerProfiles.map((owner: any) => [owner.id, owner]));
+      const results = [
+        ...allHostels.slice(0, 10).map((hostel: any) => {
+          const owner: any = profilesById.get(hostel.user_id) || {};
+          return { kind: 'hostel', id: hostel.id, title: hostel.name || 'Hostel', subtitle: [hostel.city, hostel.state, owner.name && `Owner: ${owner.name}`].filter(Boolean).join(' · ') };
+        }),
+        ...owners.slice(0, 8).map((owner: any) => {
+          const ownerHostels = allHostels.filter((hostel: any) => hostel.user_id === owner.id).map((hostel: any) => hostel.name).filter(Boolean);
+          return { kind: 'owner', id: owner.id, title: owner.name || owner.email || 'Owner', subtitle: [owner.email, owner.phone, ownerHostels.length ? `Hostels: ${ownerHostels.join(', ')}` : 'No hostel'].filter(Boolean).join(' · ') };
+        }),
+      ];
+      return response({ results });
     }
 
     if (action === 'settings') {

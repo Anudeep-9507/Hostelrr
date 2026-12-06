@@ -9,7 +9,7 @@ const createPayment = await readFile(new URL('../supabase/functions/create-subsc
 const supabaseApi = await readFile(new URL('../src/lib/supabaseAPI.ts', import.meta.url), 'utf8');
 
 test('hostels without a subscription row see setup guidance and no checkout', () => {
-  assert.match(page, /!subscription \? <div[^>]*>Your subscription agreement is being configured by Hostelrr\. Please contact support\./);
+  assert.match(page, /!subscription \? latestPayment\?\.source === 'lifetime' \? <div[^>]*>Lifetime subscription payment recorded\.<\/div> : <div[^>]*>Your subscription agreement is being configured by Hostelrr\. Please contact support\./);
   assert.doesNotMatch(page, /!subscription[\s\S]{0,500}startPayment/);
 });
 
@@ -27,6 +27,13 @@ test('pending order resumes from its stored snapshot without catalog inputs', ()
   assert.match(page, /latestPayment\?\.status === 'pending' \? latestPayment\.pricing : null/);
   assert.match(page, /latestPayment\?\.status === 'pending' \|\| !paidActive \|\| renewalWindowOpen/);
   assert.doesNotMatch(page, /planId|selectedPlan|matched_plan/);
+});
+
+test('lifetime subscriptions skip agreement pricing and expiry messaging', () => {
+  assert.match(page, /subscription\?\.billing_period === 'lifetime' \|\| latestPayment\?\.source === 'lifetime'/);
+  assert.match(page, /!lifetimePlan && !quoting && !quote/);
+  assert.match(page, /latestPayment\?\.source === 'lifetime' \? <div[^>]*>Lifetime subscription payment recorded\./);
+  assert.doesNotMatch(page, /valid for 10 years|No recurring payment is due|Valid through: <strong>/);
 });
 
 test('Cashfree creation calls the planless reservation RPC and trusts its amount snapshot', () => {

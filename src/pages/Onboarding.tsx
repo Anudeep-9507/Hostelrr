@@ -1,10 +1,7 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ROUTES } from '../routes/routes';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, ArrowLeft, Check, CalendarDays, User2, LogOut, Loader2 } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Check, CalendarDays, User2, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { logoutCurrentSession } from '../lib/logout';
 
 const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -20,7 +17,6 @@ const INDIAN_STATES = [
 ];
 
 export default function Onboarding() {
-  const navigate = useNavigate();
   const { completeOnboarding } = useApp();
   const [step, setStep] = useState(1);
   const [isFinishing, setIsFinishing] = useState(false);
@@ -34,6 +30,7 @@ export default function Onboarding() {
   const [state, setState] = useState('');
   const [country, setCountry] = useState('India');
   const [pincode, setPincode] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(true);
 
   // Step 3
   const [numFloors, setNumFloors] = useState<number | null>(null);
@@ -131,11 +128,6 @@ export default function Onboarding() {
     }
   };
 
-  const handleBackToSignIn = async () => {
-    await logoutCurrentSession();
-    navigate(ROUTES.login.path, { replace: true });
-  };
-
   const renderProgress = () => {
     if (step === 1 || step > totalSteps + 1) return null;
     const currentDisplayStep = step - 1;
@@ -172,7 +164,8 @@ export default function Onboarding() {
     Boolean(ownerName.trim()) &&
     phone.length === 10 &&
     Boolean(state) &&
-    /^\d{6}$/.test(pincode);
+    /^\d{6}$/.test(pincode) &&
+    termsAccepted;
 
   const isStep4Valid = (selectedSharing.length > 0 || isCustomSharingActive) &&
     [...selectedSharing, ...(isCustomSharingActive && customSharing ? [parseInt(customSharing)] : [])].every(num =>
@@ -189,15 +182,6 @@ export default function Onboarding() {
   return (
     <div className="h-[100dvh] bg-[#F8FAFC] overflow-y-auto no-scrollbar overscroll-y-contain touch-pan-y flex flex-col items-center justify-start py-8 px-4 sm:px-6 font-sans relative">
       <div className="w-full max-w-lg relative">
-        <div className="mb-6">
-          <button
-            onClick={handleBackToSignIn}
-            className="flex items-center gap-1.5 text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            Back to Home
-          </button>
-        </div>
         {renderProgress()}
 
         <div className="bg-white rounded-2xl sm:border sm:border-gray-100 sm:shadow-lg p-5 sm:p-8 flex flex-col justify-center relative overflow-hidden">
@@ -306,6 +290,16 @@ export default function Onboarding() {
                   </div>
                 </div>
                 </div>
+
+                <label className="flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3 text-sm text-gray-600">
+                  <input
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={e => setTermsAccepted(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+                  />
+                  <span>I agree to the Terms and Conditions.</span>
+                </label>
 
                 <div className="pt-3 flex gap-3">
                   <button onClick={prevStep} className="p-3 bg-gray-50 text-gray-600 hover:bg-gray-100 rounded-xl transition-colors shrink-0">

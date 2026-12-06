@@ -225,6 +225,23 @@ export async function fetchHostelData(userId: string) {
 
   const hostelId = hostel.id;
 
+  const { data: onboardingData, error: onboardingError } = await supabase
+    .from('onboarding')
+    .select('payload, sharing_configs')
+    .eq('hostel_id', hostelId)
+    .maybeSingle();
+  if (onboardingError) throw onboardingError;
+  const sharingConfigs = (onboardingData?.payload as any)?.sharingConfigs || onboardingData?.sharing_configs || [];
+  const sharingRentMap = sharingConfigs.reduce(
+    (rentMap: Record<number, number>, config: any) => {
+      const sharing = Number(config.sharing);
+      const rent = Number.parseInt(String(config.rent || '0'), 10) || 0;
+      if (Number.isFinite(sharing) && sharing > 0 && rent > 0) rentMap[sharing] = rent;
+      return rentMap;
+    },
+    {} as Record<number, number>,
+  );
+
   // 2. Get Floors
   let { data: floorsData, error: floorsError } = await supabase
     .from('floors')
@@ -244,13 +261,6 @@ export async function fetchHostelData(userId: string) {
   if (roomsData.length === 0) {
     // Recover room cards for profiles created while onboarding skipped rooms.
     // Only run when saved onboarding data confirms the expected room count.
-    const { data: onboardingData, error: onboardingError } = await supabase
-      .from('onboarding')
-      .select('payload')
-      .eq('hostel_id', hostelId)
-      .maybeSingle();
-    if (onboardingError) throw onboardingError;
-
     const snapshot = onboardingData?.payload as {
       numRooms?: number;
       roomsPerFloor?: Record<string, number>;
@@ -743,6 +753,7 @@ export async function fetchHostelData(userId: string) {
 
   return {
     hostel: mappedHostel,
+    sharingRentMap,
     floors,
     residents: mappedResidents,
     pastResidents: mappedPastResidents,

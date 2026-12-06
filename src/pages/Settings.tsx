@@ -86,7 +86,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 
 export default function Settings() {
   const navigate = useNavigate();
-  const { hostelProfile, updateHostelProfile, showBedLayout, setShowBedLayout, session, residents, pastResidents, joinRequests, floors, openSupportModal } = useApp();
+  const { hostelProfile, updateHostelProfile, showBedLayout, setShowBedLayout, session, residents, pastResidents, joinRequests, floors, openSupportModal, sharingRentMap, updateRoomSetup, syncStateWithDb } = useApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>('hostel');
   const [isSaving, setIsSaving] = useState(false);
   const [isHostelDetailsDirty, setIsHostelDetailsDirty] = useState(false);
@@ -102,12 +102,60 @@ export default function Settings() {
   const [templateBeforeEdit, setTemplateBeforeEdit] = useState('');
   const [upiPaymentLinksEnabled, setUpiPaymentLinksEnabled] = useState(false);
   const [upiAccounts, setUpiAccounts] = useState<UpiAccount[]>([]);
+  const [roomEdits, setRoomEdits] = useState<Record<string, { number: string; sharing: number }>>({});
+  const [savingFloorId, setSavingFloorId] = useState<string | null>(null);
+  const [expandedFloorId, setExpandedFloorId] = useState<string | null>(null);
+
+  const saveFloorEdits = async (floorId: string) => {
+    const floor = floors.find(item => item.id === floorId);
+    if (!floor) return;
+    const edits = floor.rooms.map(room => ({
+      room,
+      edit: roomEdits[room.id] || { number: room.number, sharing: room.beds.length },
+    })).filter(({ room, edit }) => edit.number.trim() !== room.number || edit.sharing !== room.beds.length);
+    if (!edits.length) return;
+
+    for (const { room, edit } of edits) {
+      const number = edit.number.trim();
+      if (!number) {
+        toast.error('Enter a room name.');
+        return;
+      }
+      if (floors.flatMap(item => item.rooms).some(other => other.id !== room.id && other.number.trim().toLowerCase() === number.toLowerCase())) {
+        toast.error(`Room ${number} already exists.`);
+        return;
+      }
+    }
+
+    setSavingFloorId(floorId);
+    try {
+      for (const { room, edit } of edits) {
+        const saved = await updateRoomSetup(floorId, room.id, edit.sharing, room.baseRent || 0, edit.number.trim(), room.layoutId, true);
+        if (!saved) return;
+      }
+      await syncStateWithDb();
+      toast.success(`${floor.name} rooms saved.`);
+    } finally {
+      setSavingFloorId(null);
+    }
+  };
+
+  const hasFloorEdits = (floorId: string) => {
+    const floor = floors.find(item => item.id === floorId);
+    return floor?.rooms.some(room => {
+      const edit = roomEdits[room.id] || { number: room.number, sharing: room.beds.length };
+      return edit.number.trim() !== room.number || edit.sharing !== room.beds.length;
+    }) ?? false;
+  };
 
   const onboardingRaw = localStorage.getItem('hostelrr_onboarding_data');
   const onboardingData = onboardingRaw ? JSON.parse(onboardingRaw) : null;
   const numFloors = onboardingData?.numFloors || 3;
   const numRooms = onboardingData?.numRooms || 12;
   const numBeds = onboardingData?.numBeds || 36;
+  const configuredSharingTypes = Array.isArray(onboardingData?.sharingConfigs)
+    ? onboardingData.sharingConfigs.map((item: any) => Number(item?.sharing)).filter((value: number) => Number.isFinite(value) && value > 0)
+    : [];
 
   useEffect(() => {
     setReminderTemplate(getEditableReminderTemplate(hostelProfile?.reminderTemplate || DEFAULT_RENT_REMINDER_TEMPLATE));
@@ -556,7 +604,7 @@ export default function Settings() {
     if (activeTab === 'layout') {
       return (
         <motion.section key="layout" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_20px_60px_-32px_rgba(15,23,42,0.28)]">
-          <SectionHeader icon={LayoutGrid} eyebrow="Property structure" title="Rooms & beds" description="A quick view of the building structure connected to this workspace." />
+          <SectionHeader icon={LayoutGrid} eyebrow="Property structure" title="Rooms & beds" description="Edit room names and sharing directly. Save each row when ready." />
           <div className="space-y-7 p-5 sm:p-7">
             <div className="grid gap-4 sm:grid-cols-3">
               {[[numFloors, 'Floors', 'bg-[#155dfc]/10 text-[#155dfc]'], [numRooms, 'Rooms', 'bg-violet-50 text-violet-600'], [numBeds, 'Beds', 'bg-cyan-50 text-cyan-600']].map(([value, label, colors]) => <div key={label} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-5"><div className={cn('mb-6 flex h-10 w-10 items-center justify-center rounded-xl text-sm font-black', colors as string)}><LayoutGrid size={18} /></div><p className="text-3xl font-black tracking-tight text-slate-900">{value}</p><p className="mt-1 text-sm font-semibold text-slate-500">{label}</p></div>)}
@@ -567,6 +615,34 @@ export default function Settings() {
                 <div><p className="text-sm font-extrabold text-slate-800">Show bed layout</p><p className="text-xs text-slate-500">Display the visual layout on your dashboard</p></div>
               </div>
               <button type="button" aria-label="Toggle bed layout" onClick={() => setShowBedLayout(!showBedLayout)} className={cn('relative ml-2 h-6 w-11 rounded-full transition-colors', showBedLayout ? 'bg-[#155dfc]' : 'bg-slate-300')}><span className={cn('absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform', showBedLayout ? 'left-6' : 'left-1')} /></button>
+            </div>
+            <div className="space-y-5 border-t border-slate-100 pt-6">
+              <div><h3 className="text-base font-extrabold text-slate-900">Room list</h3><p className="mt-1 text-sm text-slate-500">Open a floor to edit its rooms. Save changes once per floor.</p></div>
+              {floors.map(floor => (
+                <section key={floor.id} className="overflow-hidden rounded-2xl border border-slate-200">
+                  <button type="button" aria-expanded={expandedFloorId === floor.id} onClick={() => setExpandedFloorId(current => current === floor.id ? null : floor.id)} className="flex min-h-12 w-full items-center justify-between gap-3 bg-slate-50 px-4 py-3 text-left hover:bg-slate-100">
+                    <span className="flex items-center gap-2 text-sm font-extrabold text-slate-700"><ChevronRight size={16} className={cn('transition-transform', expandedFloorId === floor.id && 'rotate-90')} />{floor.name}</span>
+                    <span className="text-xs font-semibold text-slate-500">{floor.rooms.length} rooms</span>
+                  </button>
+                  {expandedFloorId === floor.id && <div className="divide-y divide-slate-100">
+                    {floor.rooms.map(room => {
+                      const edit = roomEdits[room.id] || { number: room.number, sharing: room.beds.length };
+                      const occupied = room.beds.filter(bed => bed.status !== 'vacant').length;
+                      const availableTypes = [...configuredSharingTypes, ...Object.keys(sharingRentMap).map(Number)];
+                      const sharingTypes = [...new Set([...(availableTypes.length ? availableTypes : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), room.beds.length])]
+                        .filter(value => value > 0 && value >= occupied)
+                        .sort((a, b) => a - b);
+                      const changed = edit.number !== room.number || edit.sharing !== room.beds.length;
+                      return <div key={room.id} className="grid grid-cols-[minmax(0,1fr)_minmax(110px,0.6fr)] items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(130px,0.55fr)] sm:px-4">
+                        <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2"><span className="text-xs font-bold text-slate-500">Room name</span><input aria-label={`${room.number} room name`} value={edit.number} onChange={event => setRoomEdits(current => ({ ...current, [room.id]: { ...edit, number: event.target.value } }))} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-[#155dfc]" /></label>
+                        <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2"><span className="text-xs font-bold text-slate-500">Sharing</span><select aria-label={`${room.number} sharing type`} value={edit.sharing > 0 ? edit.sharing : ''} onChange={event => setRoomEdits(current => ({ ...current, [room.id]: { ...edit, sharing: Number(event.target.value) } }))} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-[#155dfc]"><option value="" disabled>Select</option>{sharingTypes.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+                      </div>;
+                    })}
+                    {floor.rooms.length === 0 && <p className="p-4 text-sm text-slate-500">No rooms on this floor yet.</p>}
+                    <div className="flex justify-end border-t border-slate-100 p-3"><button type="button" disabled={savingFloorId === floor.id || !hasFloorEdits(floor.id)} onClick={() => void saveFloorEdits(floor.id)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} />{savingFloorId === floor.id ? 'Saving…' : 'Save floor changes'}</button></div>
+                  </div>}
+                </section>
+              ))}
             </div>
             <div className="flex flex-col gap-3 border-t border-slate-100 pt-6 sm:flex-row"><button onClick={() => navigate(ROUTES.rooms.path)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#104bc9]">Manage rooms & beds <ChevronRight size={16} /></button></div>
           </div>

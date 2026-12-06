@@ -82,6 +82,23 @@ export function istCalendarDateBoundary(dateValue: string, dayOffset = 0): strin
   return `${date.toISOString().slice(0, 10)}T00:00:00+05:30`;
 }
 
+export function getAgreementChargeValidity(validAllTime: boolean, startsAt: string, endsAt: string) {
+  if (validAllTime) return { valid_all_time: true, valid_starts_at: null, valid_ends_at: null };
+  if (!startsAt || !endsAt || endsAt < startsAt) {
+    return { valid_all_time: false, valid_starts_at: null, valid_ends_at: null };
+  }
+  try {
+    return {
+      valid_all_time: false,
+      valid_starts_at: istCalendarDateBoundary(startsAt),
+      // Date input end is inclusive; SQL validity interval uses exclusive end.
+      valid_ends_at: istCalendarDateBoundary(endsAt, 1),
+    };
+  } catch {
+    return { valid_all_time: false, valid_starts_at: null, valid_ends_at: null };
+  }
+}
+
 export function getBillingMonths(period: string): number | null {
   return SUBSCRIPTION_BILLING_PERIODS.find(item => item.id === period)?.months ?? null;
 }
