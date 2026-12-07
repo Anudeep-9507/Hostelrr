@@ -185,6 +185,9 @@ Deno.serve(async (request: Request) => {
       for (const revision of revisions) revisionsByAgreement.set(revision.agreement_id, [...(revisionsByAgreement.get(revision.agreement_id) || []), revision]);
       const now = Date.now();
       const withStatus = (s: any) => {
+        if (s?.status === 'trialing'
+          && new Date(s.current_period_start || '').getTime() <= now
+          && new Date(s.current_period_end || '').getTime() > now) return 'active';
         if (s?.status === 'trialing' && new Date(s.trial_ends_at).getTime() <= now) return 'expired';
         if (s?.status === 'active' && (!s.current_period_end || new Date(s.current_period_end).getTime() <= now)) return 'expired';
         return s?.status || 'none';
@@ -197,7 +200,7 @@ Deno.serve(async (request: Request) => {
           id: auth.id, name: profile.name || auth.user_metadata?.name || auth.email?.split('@')[0] || 'Owner',
           email: auth.email || profile.email || '', phone: profile.phone || auth.phone || '', created_at: auth.created_at,
           last_sign_in_at: auth.last_sign_in_at, last_activity_at: activityByOwner.get(auth.id) || null, status: auth.banned_until && new Date(auth.banned_until) > new Date() ? 'suspended' : 'active',
-          hostel_count: owned.length, bed_count: owned.reduce((sum, h) => sum + (bedsByHostel.get(h.id)?.length || 0), 0),
+          hostel_count: owned.length, bed_count: owned.reduce((sum, h) => sum + (Number(h.total_beds) || 0), 0),
           subscription_status: ownerSubs.map(withStatus).join(', ') || 'none', hostels: owned,
         };
       });
@@ -286,14 +289,17 @@ Deno.serve(async (request: Request) => {
     }
 
     if (action === 'hostels') {
-      const [{ data: rows, error }, { data: profiles, error: profileError }, { data: beds }, { data: residents }, { data: subscriptions }] = await Promise.all([
+      const [{ data: rows, error }, { data: profiles, error: profileError }, { data: onboarding, error: onboardingError }, { data: floors, error: floorsError }, { data: rooms, error: roomsError }, { data: beds }, { data: residents }, { data: subscriptions }] = await Promise.all([
         db.from('hostels').select('*').order('created_at', { ascending: false }), db.from('users').select('id,name,email,phone'),
+        db.from('onboarding').select('hostel_id,number_of_floors,number_of_rooms'),
+        db.from('floors').select('id,hostel_id'), db.from('rooms').select('id,hostel_id'),
         db.from('beds').select('id,hostel_id,status'), db.from('residents').select('id,hostel_id,status'), db.from('hostel_subscriptions').select('*'),
       ]);
-      if (error || profileError) throw error || profileError;
+      if (error || profileError || onboardingError || floorsError || roomsError) throw error || profileError || onboardingError || floorsError || roomsError;
       const profileMap = new Map(profiles.map((p: any) => [p.id,p]));
+      const onboardingMap = new Map((onboarding || []).map((entry: any) => [entry.hostel_id, entry]));
       const count = (list: any[], id: string) => list.filter(x => x.hostel_id === id);
-      return response({ hostels: rows.map((h: any) => { const owner: any = profileMap.get(h.user_id) || {}; const bs = count(beds || [], h.id); const rs = count(residents || [], h.id); const sub: any = (subscriptions || []).find((s: any) => s.hostel_id === h.id); return { ...h, owner_name: owner.name || '', owner_email: owner.email || '', owner_phone: owner.phone || '', bed_count: bs.length, occupied_beds: bs.filter(b => b.status === 'occupied').length, resident_count: rs.filter(r => r.status === 'active').length, subscription_status: sub?.status || 'none', subscription: sub || null }; }) });
+      return response({ hostels: rows.map((h: any) => { const owner: any = profileMap.get(h.user_id) || {}; const saved: any = onboardingMap.get(h.id) || {}; const hostelFloors = count(floors || [], h.id); const hostelRooms = count(rooms || [], h.id); const bs = count(beds || [], h.id); const rs = count(residents || [], h.id); const sub: any = (subscriptions || []).find((s: any) => s.hostel_id === h.id); return { ...h, owner_name: owner.name || '', owner_email: owner.email || '', owner_phone: owner.phone || '', floor_count: Number(saved.number_of_floors) || hostelFloors.length, rooms_count: Number(saved.number_of_rooms) || hostelRooms.length, bed_count: Number(h.total_beds) || 0, occupied_beds: bs.filter(b => b.status === 'occupied').length, resident_count: rs.filter(r => r.status === 'active').length, subscription_status: sub?.status || 'none', subscription: sub || null }; }) });
     }
 
     if (action === 'rent_payments') {

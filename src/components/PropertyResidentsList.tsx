@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Loader2, Save, Users } from 'lucide-react';
+import { BedDouble, ChevronRight, DoorOpen, Layers, Loader2, Save, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { addDaysToDateOnly, cn, getTodayIST } from '../lib/utils';
@@ -178,16 +178,19 @@ export default function PropertyResidentsList() {
             const vacantCount = rooms.reduce((count, room) => count + room.beds.length, 0);
             return <section key={floor.id} className="overflow-hidden rounded-2xl border border-slate-200">
               <button type="button" aria-expanded={floorOpen} onClick={() => setExpandedFloorIds(current => { const next = new Set(current); next.has(floor.id) ? next.delete(floor.id) : next.add(floor.id); return next; })} className={cn('flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#155dfc]', floorOpen ? 'bg-blue-50 text-blue-800' : 'bg-slate-50 text-slate-700 hover:bg-slate-100')}>
-                <span className="flex items-center gap-2 text-sm font-extrabold"><ChevronRight size={16} className={floorOpen ? 'rotate-90 transition-transform' : 'transition-transform'} />{floor.name}</span>
-                <span className="text-xs font-semibold text-slate-500">{vacantCount} vacant beds</span>
+                <span className="flex min-w-0 items-center gap-2.5 text-sm font-extrabold"><ChevronRight size={16} className={cn('shrink-0 transition-transform', floorOpen && 'rotate-90')} /><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#155dfc]/10 text-[#155dfc]"><Layers size={15} strokeWidth={2.2} /></span><span className="truncate">{floor.name}</span></span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="hidden items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-inset ring-slate-200 sm:inline-flex"><DoorOpen size={12} className="text-violet-600" /> {rooms.length} rooms</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-inset ring-slate-200"><BedDouble size={12} /> {vacantCount} vacant</span>
+                </span>
               </button>
               {floorOpen && <div className="space-y-2 p-3">
                 {rooms.length === 0 ? <p className="px-2 py-3 text-sm text-slate-500">No vacant beds on this floor.</p> : rooms.map(({ room, beds }) => {
                   const roomOpen = expandedRoomIds.has(room.id);
                   return <section key={room.id} className="overflow-hidden rounded-xl border border-slate-200">
                     <button type="button" aria-expanded={roomOpen} onClick={() => setExpandedRoomIds(current => { const next = new Set(current); next.has(room.id) ? next.delete(room.id) : next.add(room.id); return next; })} className={cn('flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#155dfc]', roomOpen ? 'bg-blue-50 text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
-                      <span className="flex items-center gap-2 text-sm font-bold"><ChevronRight size={14} className={roomOpen ? 'rotate-90 transition-transform' : 'transition-transform'} />Room {room.number}</span>
-                      <span className="text-xs font-medium text-slate-500">{beds.length} vacant beds</span>
+                      <span className="flex min-w-0 items-center gap-2 text-sm font-bold"><ChevronRight size={14} className={cn('shrink-0 transition-transform', roomOpen && 'rotate-90')} /><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600"><DoorOpen size={13} strokeWidth={2.2} /></span><span className="truncate">Room {room.number}</span></span>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-inset ring-slate-200"><BedDouble size={12} /> {beds.length} vacant</span>
                     </button>
                     {roomOpen && <div className="overflow-x-auto border-t border-slate-100">
                       <table className="min-w-[1850px] w-full border-collapse text-left">

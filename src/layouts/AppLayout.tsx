@@ -31,10 +31,12 @@ import DefaultAvatar from '../components/DefaultAvatar';
 import { BorderBeam } from '../components/ui/border-beam';
 import { supabase } from '../supabaseClient';
 import ErrorBoundary from '../components/ErrorBoundary';
+import useSmoothScroll from '../hooks/useSmoothScroll';
 
 export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const scroller = useSmoothScroll<HTMLDivElement>({ resetKey: location.pathname });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -724,14 +726,17 @@ export default function AppLayout() {
         </header>
 
         {/* Page Content — rendered by React Router */}
-        <div className="app-surface flex-1 min-w-0 overflow-x-hidden overflow-y-auto overscroll-y-contain scroll-smooth [-webkit-overflow-scrolling:touch] pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
-          {subscriptionReadOnly && !subscriptionManagementPage && (
-            <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-              <span>Your subscription has expired. The dashboard is read-only.</span>
-              <button onClick={() => navigate(ROUTES.subscription.path)} className="font-bold text-indigo-700 underline underline-offset-2">Review renewal options</button>
-            </div>
-          )}
-          <div className="relative min-h-full">
+        <div
+          ref={scroller.containerRef}
+          className="app-surface app-scroll-container flex-1 min-w-0 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"
+        >
+          <div ref={scroller.contentRef} className="relative min-h-full">
+            {subscriptionReadOnly && !subscriptionManagementPage && (
+              <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+                <span>Your subscription has expired. The dashboard is read-only.</span>
+                <button onClick={() => navigate(ROUTES.subscription.path)} className="font-bold text-indigo-700 underline underline-offset-2">Review renewal options</button>
+              </div>
+            )}
             <div inert={subscriptionReadOnly && !subscriptionManagementPage ? true : undefined}>
               <ErrorBoundary>
                 <Outlet />

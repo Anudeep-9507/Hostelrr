@@ -19,6 +19,7 @@ import { openExternalUrl } from '../lib/openExternalUrl';
 import { CurrencyNumberFlow } from '../components/ui/number-flow';
 import ResidentAvatar from '../components/ResidentAvatar';
 import CycleDiscountSummary from '../components/CycleDiscountSummary';
+import KpiCard from '../components/KpiCard';
 
 export const WhatsAppIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="0" className={className}>
@@ -484,55 +485,36 @@ export default function Payments() {
 
       {!showHistory && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6">
-          <div onClick={() => setFilter('Unpaid')} className="bg-orange-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-orange-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
-            <div className="flex justify-between items-start mb-2">
-              <span className="text-gray-500 font-medium text-[11px] sm:text-sm">All Pending Payments</span>
-              <div className="p-2 rounded-lg bg-white text-orange-600 shadow-sm"><AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" /></div>
-            </div>
-            <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900"><CurrencyNumberFlow value={totalDueAmount} /></h3>
-          </div>
-
-          <div onClick={() => setFilter('Paid')} className="bg-green-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-green-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
-                <div className="flex justify-between items-start mb-2">
-              <div>
-                <span className="text-gray-500 font-medium text-[11px] sm:text-sm">This Month's Rent</span>
-                <div className="text-[10px] sm:text-xs text-green-600 font-medium mt-1 space-y-1">
-                  <div className="flex items-center gap-1">
-                    <span>Exp: ₹{expectedMonthlyRevenue.toLocaleString('en-IN')}</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsRevenueInfoModalOpen(true);
-                      }}
-                      className="w-4 h-4 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center hover:bg-gray-200 transition-all shadow-sm active:scale-90"
-                      aria-label="Open expected rent breakdown"
-                    >
-                      <ChevronRight className="w-3 h-3" />
-                    </button>
-                  </div>
+          <KpiCard title="All Pending Payments" value={<CurrencyNumberFlow value={totalDueAmount} />} icon={AlertCircle} className="text-orange-600" cardBg="bg-orange-50 border-orange-300" onClick={() => setFilter('Unpaid')} trendColor="text-orange-600" />
+          <KpiCard
+            title="This Month's Rent"
+            value={<CurrencyNumberFlow value={thisMonthRevenue} />}
+            icon={IndianRupee}
+            trend={
+              <div className="space-y-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  <span>Exp: ₹{expectedMonthlyRevenue.toLocaleString('en-IN')}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsRevenueInfoModalOpen(true);
+                    }}
+                    className="w-5 h-5 md:w-4 md:h-4 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center hover:bg-gray-200 transition-all shadow-sm active:scale-90 shrink-0"
+                    aria-label="Open expected rent breakdown"
+                  >
+                    <ChevronRight className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
-              <div className="p-2 rounded-lg bg-white text-green-600 shadow-sm"><IndianRupee className="w-4 h-4 sm:w-5 sm:h-5" /></div>
-            </div>
-            <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900"><CurrencyNumberFlow value={thisMonthRevenue} /></h3>
-          </div>
-
-          <div onClick={() => setFilter('Pending')} className="bg-blue-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-blue-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
-            <div className="flex justify-between items-start mb-2">
-              <span className="text-gray-500 font-medium text-[11px] sm:text-sm">Due Today</span>
-              <div className="p-2 rounded-lg bg-white text-blue-600 shadow-sm"><Clock className="w-4 h-4 sm:w-5 sm:h-5" /></div>
-            </div>
-            <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900">{dueTodayCount}</h3>
-          </div>
-
-          <div onClick={() => setFilter('Late')} className="bg-red-50 rounded-2xl p-3.5 sm:p-4 md:p-5 border-[1.5px] border-red-300 shadow-sm flex flex-col justify-between min-h-[104px] sm:min-h-[120px] md:min-h-[140px] cursor-pointer transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:shadow-md">
-            <div className="flex justify-between items-start mb-2">
-              <span className="text-gray-500 font-medium text-[11px] sm:text-sm">Late Payments</span>
-              <div className="p-2 rounded-lg bg-white text-red-600 shadow-sm"><AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" /></div>
-            </div>
-            <h3 className="text-xl sm:text-xl md:text-[28px] font-bold text-gray-900">{lateCount}</h3>
-          </div>
+            }
+            className="text-green-600"
+            cardBg="bg-green-50 border-green-300"
+            onClick={() => setFilter('Paid')}
+            trendColor="text-green-600"
+          />
+          <KpiCard title="Due Today" value={dueTodayCount} icon={Clock} className="text-blue-600" cardBg="bg-blue-50 border-blue-300" onClick={() => setFilter('Pending')} trendColor="text-blue-600" />
+          <KpiCard title="Late Payments" value={lateCount} icon={AlertTriangle} className="text-red-600" cardBg="bg-red-50 border-red-300" onClick={() => setFilter('Late')} trendColor="text-red-600" />
         </div>
       )}
 

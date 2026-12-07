@@ -107,8 +107,12 @@ export default function Subscription() {
   const quoteDetails = preparedPayment?.pricing || quote?.snapshot || quote;
   const agreementPriced = Boolean(quoteDetails?.agreement_revision_id);
   const expired = Boolean(overview && !overview.writable);
-  const trialActive = subscription?.status === 'trialing' && !expired;
-  const paidActive = subscription?.status === 'active' && !expired;
+  const hasCurrentPaidPeriod = Boolean(subscription?.current_period_start && subscription?.current_period_end
+    && new Date(subscription.current_period_start).getTime() <= Date.now()
+    && new Date(subscription.current_period_end).getTime() > Date.now());
+  const paidActive = !['suspended', 'cancelled'].includes(subscription?.status)
+    && (subscription?.status === 'active' || (subscription?.status === 'trialing' && hasCurrentPaidPeriod)) && !expired;
+  const trialActive = subscription?.status === 'trialing' && !paidActive && !expired;
   const lifetimePlan = subscription?.billing_period === 'lifetime' || latestPayment?.source === 'lifetime';
   const lifetimeActive = paidActive && lifetimePlan;
   const paidPeriodStartsInFuture = subscription?.status === 'active'
@@ -275,7 +279,7 @@ export default function Subscription() {
           {expired && <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{paidPeriodStartsInFuture
             ? `Your paid subscription is scheduled to start on ${formatSubscriptionDate(subscription.current_period_start)}. Your workspace stays read-only until then.`
             : 'Your workspace is read-only until a subscription payment is verified.'}</div>}
-          {trialActive && <div className="mt-5 rounded-xl bg-violet-50 p-4 text-sm text-violet-900">Your trial remains active while you review your agreement. Once Cashfree confirms payment, the trial ends and your paid subscription starts immediately.</div>}
+          {trialActive && <div className="mt-5 rounded-xl bg-violet-50 p-4 text-sm text-violet-900">Your trial remains active until {formatIst(subscription.trial_ends_at)}. No payment is taken automatically. To continue after the trial, choose a subscription and complete checkout; your workspace becomes read-only at trial end unless paid access has started.</div>}
           {!!subscription.effective_amount_inr && <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">{lifetimeActive ? 'One-time lifetime payment recorded:' : 'Current paid subscription value:'} <strong>{formatInr(subscription.effective_amount_inr)}</strong>{subscription.billing_period && !lifetimeActive ? ` · ${subscription.billing_period.replaceAll('_', ' ')}` : ''}</div>}
           {paidActive && !lifetimeActive && !renewalWindowOpen && <div className="mt-4 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Renewal opens during the final 3 days of your subscription, alongside your renewal reminder.</div>}
           <button onClick={() => void refresh()} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-indigo-700"><RefreshCw className="h-4 w-4"/> Refresh status</button>

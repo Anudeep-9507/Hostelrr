@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../routes/routes';
 import { supabase } from '../supabaseClient';
 import { toast } from 'sonner';
+import useSmoothScroll from '../hooks/useSmoothScroll';
 
 const logo = 'https://res.cloudinary.com/dfkfysygf/image/upload/v1795005162/hostelrr_selected_logo_sgnck0.png';
 
@@ -201,6 +202,7 @@ export default function LandingPage() {
   const [demoSent, setDemoSent] = useState(false);
   const [heroPhone, setHeroPhone] = useState('');
   const heroRef = useRef<HTMLElement | null>(null);
+  const landingScroll = useSmoothScroll<HTMLElement>({ anchors: true });
   const popupTimer = useRef<number | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -244,7 +246,8 @@ export default function LandingPage() {
     setDemoSent(true);
   };
   return (
-    <main onScroll={() => setIsCompact((heroRef.current?.getBoundingClientRect().bottom ?? 0) <= 80)} className="h-dvh overflow-y-auto overscroll-contain bg-[#F8FAFC] font-sans text-slate-800 hostel-dark:bg-[#0B1120] hostel-dark:text-slate-100">
+    <main ref={landingScroll.containerRef} onScroll={() => setIsCompact((heroRef.current?.getBoundingClientRect().bottom ?? 0) <= 80)} className="app-scroll-container h-dvh overflow-y-auto overscroll-contain bg-[#F8FAFC] font-sans text-slate-800 hostel-dark:bg-[#0B1120] hostel-dark:text-slate-100">
+      <div ref={landingScroll.contentRef}>
       <header className={`sticky top-0 z-50 w-full px-3 pt-3 transition-all duration-300 sm:px-4 ${isCompact ? 'pt-2' : ''}`}>
         <div className={`mx-auto rounded-2xl border border-slate-200/80 bg-white/90 backdrop-blur-xl transition-all duration-300 hostel-dark:border-slate-700 hostel-dark:bg-[#0B1120]/90 ${isCompact ? 'max-w-5xl shadow-lg' : 'max-w-7xl shadow-sm'}`}>
         <div className={`mx-auto flex items-center justify-between transition-all duration-300 ${isCompact ? 'h-16 max-w-5xl px-4 sm:px-6' : 'h-20 max-w-7xl px-4 sm:px-6 lg:px-8'}`}>
@@ -276,6 +279,7 @@ export default function LandingPage() {
 
       <footer className="border-t border-slate-100 bg-white px-6 py-12 hostel-dark:border-slate-800 hostel-dark:bg-[#0B1120] lg:px-12"><div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-10 md:flex-row"><div className="max-w-sm"><Brand footer /><p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-600 hostel-dark:text-slate-300">Hostel operations, kept simple. Manage rooms, residents, rent, and join requests in one owner workspace.</p><span className="mt-4 inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-medium text-slate-700 hostel-dark:border-blue-900/40 hostel-dark:bg-blue-950/40 hostel-dark:text-slate-300"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Built for Co-Living &amp; PGs</span></div><div className="grid grid-cols-2 gap-12 sm:gap-16"><div><h3 className="mb-4 text-xs font-bold uppercase tracking-wider text-slate-900 hostel-dark:text-white">Product</h3><ul className="space-y-3 text-sm text-slate-600 hostel-dark:text-slate-300"><li><a className="transition-colors hover:text-[#234296]" href="#features">Features</a></li><li><a className="transition-colors hover:text-[#234296]" href="#comparison">Why Hostelrr</a></li><li><a className="transition-colors hover:text-[#234296]" href="#trial">Free Demo</a></li></ul></div><div><h3 className="mb-4 text-xs font-bold uppercase tracking-wider text-slate-900 hostel-dark:text-white">Account</h3><ul className="space-y-3 text-sm text-slate-600 hostel-dark:text-slate-300"><li><Link className="transition-colors hover:text-[#234296]" to={ROUTES.login.path}>Log In</Link></li><li><button type="button" onClick={()=>openDemo('hero')} className="transition-colors hover:text-[#234296]">Get Started</button></li></ul></div></div></div><div className="mx-auto mt-10 max-w-7xl border-t border-slate-100 pt-6 text-center text-xs text-slate-500 hostel-dark:border-slate-800 hostel-dark:text-slate-400">© {new Date().getFullYear()} Hostelrr. All rights reserved.</div></footer>
       {demoOpen && <DemoRequestModal phone={demoPhone} busy={demoBusy} sent={demoSent} onClose={()=>setDemoOpen(false)} onPhoneChange={setDemoPhone} onSubmit={submitDemo}/>}
+      </div>
     </main>
   );
 }

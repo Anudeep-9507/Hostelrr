@@ -167,23 +167,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [dashboardStats, setDashboardStats] = React.useState<Record<string, any> | null>(null);
   const [subscriptionOverview, setSubscriptionOverview] = React.useState<any | null>(null);
+  const syncStateWithDbRef = React.useRef<() => Promise<void>>(async () => {});
 
   React.useEffect(() => {
     const subscription = subscriptionOverview?.subscription;
-    if (!subscription || subscriptionOverview.writable !== true) return;
+    if (!subscription) return;
+    const now = Date.now();
     const trialEnd = Date.parse(subscription.trial_ends_at || '');
+    const paidStart = Date.parse(subscription.current_period_start || '');
     const paidEnd = Date.parse(subscription.current_period_end || '');
-    const expiresAt = subscription.status === 'active' && Number.isFinite(paidEnd)
-      ? Math.max(Number.isFinite(trialEnd) ? trialEnd : 0, paidEnd)
-      : trialEnd;
-    const delay = expiresAt - Date.now();
-    if (!Number.isFinite(delay) || delay <= 0) {
-      setSubscriptionOverview((current: any) => current ? { ...current, writable: false } : current);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setSubscriptionOverview((current: any) => current ? { ...current, writable: false } : current);
-    }, Math.min(delay + 1000, 2147483647));
+    const boundaries = subscriptionOverview.writable === true
+      ? [trialEnd, paidStart, paidEnd]
+      : subscription.status === 'trialing' ? [paidStart] : [];
+    const nextBoundary = boundaries.filter(value => Number.isFinite(value) && value > now).sort((a, b) => a - b)[0];
+    if (nextBoundary == null) return;
+    const timer = window.setTimeout(() => { void syncStateWithDbRef.current(); }, Math.min(nextBoundary - now + 1000, 2147483647));
     return () => window.clearTimeout(timer);
   }, [subscriptionOverview]);
 
@@ -386,6 +384,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       console.error(e);
     }
   }, []);
+  syncStateWithDbRef.current = syncStateWithDb;
 
   const [isOnboardingComplete, setIsOnboardingComplete] = React.useState(() => {
     // Do not infer onboarding state from shared browser storage. The active

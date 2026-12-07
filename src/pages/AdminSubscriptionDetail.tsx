@@ -58,6 +58,7 @@ export default function AdminSubscriptionDetail() {
   const [busy, setBusy] = React.useState(false);
   const [reason, setReason] = React.useState('');
   const [trialEnd, setTrialEnd] = React.useState('');
+  const [trialDaysToAssign, setTrialDaysToAssign] = React.useState('14');
   const [days, setDays] = React.useState('30');
   const [showLifetimePayment, setShowLifetimePayment] = React.useState(false);
   const [lifetimePaymentAmountInr, setLifetimePaymentAmountInr] = React.useState('');
@@ -118,6 +119,12 @@ export default function AdminSubscriptionDetail() {
       void run('subscription_status_update', { hostelId: hostel.id, operation: actionModal, reason }, `Subscription ${actionModal === 'cancel' ? 'cancelled' : actionModal === 'suspend' ? 'suspended' : 'reactivated'}`);
     }
   };
+  const assignInitialTrial = () => {
+    const trialDays = Number(trialDaysToAssign);
+    if (!hostel || !Number.isInteger(trialDays) || trialDays < 1 || trialDays > 90) return;
+    const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000).toISOString();
+    void run('subscription_trial_update', { hostelId: hostel.id, trialEndsAt }, `${trialDays}-day trial assigned`);
+  };
   const recordLifetimePayment = async () => {
     const amountPaise = toPaise(lifetimePaymentAmountInr);
     if (!hostel || amountPaise == null || amountPaise < 1 || amountPaise > 214748364700) return;
@@ -139,6 +146,8 @@ export default function AdminSubscriptionDetail() {
   const hasPaidPeriod = Boolean(subscription?.current_period_start || subscription?.current_period_end);
   const agreementBeds = Number(data?.inventory_beds || 0);
   const isPaid = ['active', 'suspended'].includes(subscription?.status) && subscription?.current_period_end && new Date(subscription.current_period_end) > new Date();
+  const paidPeriodAlreadyStarted = Boolean(subscription?.current_period_start && subscription?.current_period_end
+    && new Date(subscription.current_period_start) <= new Date() && new Date(subscription.current_period_end) > new Date());
   const trialControlsLocked = !subscription || Boolean(isPaid) || ['suspended', 'cancelled'].includes(subscription?.status);
   const hasActiveLifetimeSubscription = subscription?.status === 'active' && subscription?.billing_period === 'lifetime'
     && subscription?.current_period_end && new Date(subscription.current_period_end) > new Date();
@@ -286,10 +295,10 @@ export default function AdminSubscriptionDetail() {
     </>}
 
     {activeTab === 'access' && <section className="grid gap-5">
-      <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><div><h2 className="font-bold">Trial controls</h2><p className="mt-1 text-xs leading-5 text-slate-500">Save trial end and End trial change only the free-trial window. They are disabled while a paid period is active; the database also rejects trial edits during paid access.</p></div>
+      {!subscription ? <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><div><h2 className="font-bold">Assign an initial trial</h2><p className="mt-1 text-xs leading-5 text-slate-500">Start trial access now without setting up a subscription agreement. You can configure pricing separately later.</p></div><div className="flex flex-wrap items-end gap-3"><label className="text-xs font-semibold text-slate-600">Trial days (1–90)<input className={`${field} mt-1 w-40`} type="number" min="1" max="90" step="1" value={trialDaysToAssign} onChange={event => setTrialDaysToAssign(event.target.value)}/></label><button className={button} disabled={busy || !Number.isInteger(Number(trialDaysToAssign)) || Number(trialDaysToAssign) < 1 || Number(trialDaysToAssign) > 90} onClick={assignInitialTrial}>Assign trial</button></div></article> : <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><div><h2 className="font-bold">Trial controls</h2><p className="mt-1 text-xs leading-5 text-slate-500">Save trial end and End trial change only the free-trial window. They are disabled while a paid period is active; the database also rejects trial edits during paid access.</p></div>
         <p className="mt-1 text-xs leading-5 text-slate-500">Save trial end updates the trial dates. If paid access is scheduled, it also moves the paid start and end dates to follow the new trial end. End trial can start a scheduled paid period immediately. These controls are unavailable for active paid, suspended, or cancelled subscriptions.</p>
-        <div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !trialEnd || trialControlsLocked} onClick={() => setActionModal('save_trial')}>Save trial end</button><button className="rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-700 disabled:opacity-50" disabled={busy || trialControlsLocked} onClick={() => setActionModal('end_trial')}>End trial</button></div>
-      </article>
+        <div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !trialEnd || trialControlsLocked || paidPeriodAlreadyStarted} onClick={() => setActionModal('save_trial')}>Save trial end</button><button className="rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-700 disabled:opacity-50" disabled={busy || trialControlsLocked} onClick={() => setActionModal('end_trial')}>End trial</button></div>
+      </article>}
       <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><div><h2 className="font-bold">Subscription access</h2><p className="mt-1 text-xs leading-5 text-slate-500">Suspend immediately blocks owner write access while the billing dates continue to run; Reactivate restores access only if the trial or paid period is still valid. Cancel sets the subscription to Cancelled and blocks writes immediately; it does not wait until the paid-through date. A cancelled subscription can be reactivated before its period ends. Each action requires a reason and is audited.</p></div>
         <div><h3 className="font-bold">Manual extension</h3><p className="my-2 text-xs text-slate-500">Adds days to the later of today or the current paid-through date and sets the subscription to Active. It can restore access for an expired, suspended, or cancelled subscription.</p><button className={button} disabled={busy || !subscription} onClick={() => setActionModal('extend')}>Extend subscription</button></div>
         <div className="border-t pt-4"><h3 className="font-bold">Access status</h3><div className="mt-2 flex flex-wrap gap-2">{['suspended','cancelled'].includes(subscription?.status) ? <button className="rounded-xl border px-3 py-2 text-xs font-bold" disabled={busy} onClick={() => setActionModal('reactivate')}>Reactivate</button> : <button className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50" disabled={busy || !subscription} onClick={() => setActionModal('suspend')}>Suspend</button>}<button className="rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50" disabled={busy || !subscription || subscription?.status === 'cancelled'} onClick={() => setActionModal('cancel')}>Cancel</button></div></div>

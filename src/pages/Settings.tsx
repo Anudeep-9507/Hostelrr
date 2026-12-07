@@ -29,6 +29,9 @@ import {
   Users,
   Maximize2,
   Minimize2,
+  Layers,
+  DoorOpen,
+  BedDouble,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -639,7 +642,24 @@ export default function Settings() {
           <SectionHeader icon={LayoutGrid} eyebrow="Property structure" title="Rooms & residents" description="Set up rooms, then add residents to vacant beds in bulk." />
           <div className="space-y-7 p-5 sm:p-7">
             <div className="grid gap-4 sm:grid-cols-3">
-              {[[numFloors, 'Floors', 'bg-[#155dfc]/10 text-[#155dfc]'], [numRooms, 'Rooms', 'bg-violet-50 text-violet-600'], [numBeds, 'Beds', 'bg-cyan-50 text-cyan-600']].map(([value, label, colors]) => <div key={label} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-5"><div className={cn('mb-6 flex h-10 w-10 items-center justify-center rounded-xl text-sm font-black', colors as string)}><LayoutGrid size={18} /></div><p className="text-3xl font-black tracking-tight text-slate-900">{value}</p><p className="mt-1 text-sm font-semibold text-slate-500">{label}</p></div>)}
+              {[
+                { label: 'Floors', value: numFloors, icon: Layers, tile: 'bg-[#155dfc]/10 text-[#155dfc] ring-[#155dfc]/15', bar: 'bg-[#155dfc]' },
+                { label: 'Rooms', value: numRooms, icon: DoorOpen, tile: 'bg-violet-50 text-violet-600 ring-violet-100', bar: 'bg-violet-500' },
+                { label: 'Beds', value: numBeds, icon: BedDouble, tile: 'bg-cyan-50 text-cyan-600 ring-cyan-100', bar: 'bg-cyan-500' },
+              ].map(({ label, value, icon: Icon, tile, bar }) => (
+                <div key={label} className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-[0_12px_32px_-26px_rgba(15,23,42,0.5)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_20px_44px_-28px_rgba(15,23,42,0.45)]">
+                  <span aria-hidden="true" className={cn('absolute inset-x-0 top-0 h-1', bar)} />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3.5">
+                      <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ring-1 ring-inset', tile)}>
+                        <Icon size={20} strokeWidth={2.2} />
+                      </div>
+                      <p className="text-[32px] font-black leading-none tracking-tight text-slate-900 tabular-nums">{value}</p>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-400">{label}</span>
+                  </div>
+                </div>
+              ))}
             </div>
             <div className="flex items-center justify-between gap-3 border border-slate-200 rounded-2xl p-4 bg-slate-50/60">
               <div className="flex items-center gap-3">
@@ -660,9 +680,16 @@ export default function Settings() {
               <div><h3 className="text-base font-extrabold text-slate-900">Room list</h3><p className="mt-1 text-sm text-slate-500">Open a floor to edit its rooms. Save changes once per floor.</p></div>
               {floors.map(floor => (
                 <section key={floor.id} className="overflow-hidden rounded-2xl border border-slate-200">
-                  <button type="button" aria-expanded={expandedFloorId === floor.id} onClick={() => setExpandedFloorId(current => current === floor.id ? null : floor.id)} className="flex min-h-12 w-full items-center justify-between gap-3 bg-slate-50 px-4 py-3 text-left hover:bg-slate-100">
-                    <span className="flex items-center gap-2 text-sm font-extrabold text-slate-700"><ChevronRight size={16} className={cn('transition-transform', expandedFloorId === floor.id && 'rotate-90')} />{floor.name}</span>
-                    <span className="text-xs font-semibold text-slate-500">{floor.rooms.length} rooms</span>
+                  <button type="button" aria-expanded={expandedFloorId === floor.id} onClick={() => setExpandedFloorId(current => current === floor.id ? null : floor.id)} className="flex min-h-12 w-full items-center justify-between gap-3 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100">
+                    <span className="flex min-w-0 items-center gap-2.5 text-sm font-extrabold text-slate-700">
+                      <ChevronRight size={16} className={cn('shrink-0 text-slate-400 transition-transform', expandedFloorId === floor.id && 'rotate-90')} />
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#155dfc]/10 text-[#155dfc]"><Layers size={15} strokeWidth={2.2} /></span>
+                      <span className="truncate">{floor.name}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-inset ring-slate-200"><DoorOpen size={12} /> {floor.rooms.length} rooms</span>
+                      <span className="hidden items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-inset ring-slate-200 sm:inline-flex"><BedDouble size={12} /> {floor.rooms.reduce((total, room) => total + room.beds.length, 0)} beds</span>
+                    </span>
                   </button>
                   {expandedFloorId === floor.id && <div className="divide-y divide-slate-100">
                     {floor.rooms.map(room => {

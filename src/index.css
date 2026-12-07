@@ -60,6 +60,59 @@ html {
   scroll-behavior: smooth;
 }
 
+/* ─── Scrolling ─────────────────────────────────────────────────────────────
+   The app shell owns the vertical scroll, so the scrollbar is styled once here
+   and its gutter is always reserved. Reserving the gutter stops pages from
+   shifting sideways whenever content grows past the viewport, which is what
+   made long pages feel jumpy while scrolling. */
+.app-scroll-container {
+  scrollbar-gutter: stable;
+  /* Tell the compositor that scroll frames are coming so offscreen content can
+     be prerasterized instead of painted mid-scroll. */
+  will-change: scroll-position;
+}
+
+/* Slim, quiet scrollbars on every scrolling surface in the workspace. */
+.app-scroll-container,
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(148 163 184 / 50%) transparent;
+}
+
+.custom-scrollbar {
+  scrollbar-gutter: stable;
+}
+
+.app-scroll-container::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.app-scroll-container::-webkit-scrollbar-track,
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-scroll-container::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-color: rgb(148 163 184 / 50%);
+  background-clip: content-box;
+}
+
+.app-scroll-container::-webkit-scrollbar-thumb:hover,
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(100 116 139 / 70%);
+}
+
+/* Lenis drives scrollTop itself every frame; a smooth scroll-behavior on the
+   wrapper would fight that animation and read as stutter. */
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
 button,
 a,
 input,
