@@ -54,6 +54,7 @@ export default function AppLayout() {
   const [isSubscriptionAccessModalOpen, setIsSubscriptionAccessModalOpen] = useState(false);
   const [isTrialEndingModalOpen, setIsTrialEndingModalOpen] = useState(false);
   const trialPromptShownForHostel = React.useRef<string | null>(null);
+  const profileMenuRef = React.useRef<HTMLDivElement | null>(null);
   const subscriptionReadOnly = !isDemoMode && Boolean(subscriptionOverview) && subscriptionOverview.writable === false;
   const subscriptionManagementPage = location.pathname === ROUTES.subscription.path || location.pathname === ROUTES.adminSubscriptions.path;
   const promptSubscriptionRenewal = () => setIsSubscriptionAccessModalOpen(true);
@@ -256,6 +257,29 @@ export default function AppLayout() {
       window.location.reload();
     }
   }, [location.pathname]);
+
+  React.useEffect(() => {
+    if (!isProfileMenuOpen) return;
+
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target || !profileMenuRef.current?.contains(target)) {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsProfileMenuOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isProfileMenuOpen]);
 
   React.useEffect(() => {
     const handleOpenAddModal = (e: any) => {
@@ -526,7 +550,7 @@ export default function AppLayout() {
               </label>
             </div>
           )}
-        <div className="p-4 border-t border-gray-100 relative">
+        <div ref={profileMenuRef} className="p-4 border-t border-gray-100 relative">
           <AnimatePresence>
             {isProfileMenuOpen && (
               <motion.div

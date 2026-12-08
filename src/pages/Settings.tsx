@@ -938,7 +938,7 @@ export default function Settings() {
             {hostelProfile?.rent_cycle_type === 'monthly_fixed' && (
               <div className="max-w-sm"><Field label="Monthly rent due date"><select defaultValue="5" className={cn(fieldClassName, 'appearance-none')}>{Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></Field></div>
             )}
-            <Field label="WhatsApp rent reminder" hint="Saved for this hostel">
+            <Field label="WhatsApp rent reminder">
               <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="flex-1 min-w-0">
                   <TemplateEditor value={reminderTemplate} onChange={setReminderTemplate} disabled />
