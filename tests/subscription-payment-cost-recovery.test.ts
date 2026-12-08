@@ -83,7 +83,7 @@ test('owner RPCs expose a safe breakdown instead of raw pricing snapshots', () =
 });
 
 test('owner checkout displays agreement components and exact server-reserved total', () => {
-  for (const label of ['Base subscription', 'Agreement payable', 'Payment processing charge', 'Total payable']) {
+  for (const label of ['Base subscription', 'Subscription amount after discount', 'Payment processing fee', 'All-inclusive total payable']) {
     assert.match(subscriptionPage, new RegExp(label));
   }
   assert.match(subscriptionPage, /charge\.name/);
@@ -97,7 +97,7 @@ test('admin reporting keeps agreement components and estimated deductions distin
   assert.match(adminApi, /estimated_cashfree_fee:/);
   assert.match(adminConsole, /Est\. Cashfree fee/);
   assert.match(adminConsole, /Est\. GST on fee/);
-  assert.match(adminConsole, /All-inclusive subscription revenue/);
+  assert.match(adminConsole, /Collected subscription revenue/);
   for (const label of ['Base subscription', 'Additional charge', 'Discount', 'Agreement payable', 'Payment processing charge', 'Total amount paid', 'Estimated Cashfree fee', 'estimated GST on fee', 'estimated net settlement']) {
     assert.match(adminDetail, new RegExp(label, 'i'));
   }

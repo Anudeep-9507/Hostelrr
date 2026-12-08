@@ -1,7 +1,7 @@
-import { AwsClient } from 'npm:aws4fetch@1.0.20';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { validateImage } from './photo-validation.ts';
 import { finalizeOrCleanup, promoteValidatedObject } from './staged-upload.ts';
+import { createR2Client } from '../_shared/r2.ts';
 
 // Match existing production bucket ceiling; frontend may enforce a smaller UX limit.
 const MAX_RESIDENT_SIZE = 3 * 1024 * 1024;
@@ -34,82 +34,6 @@ function corsHeadersFor(origin: string | null): HeadersInit {
   };
 }
 
-const config = () => {
-  const accountId = env('R2_ACCOUNT_ID');
-  const accessKeyId = env('R2_ACCESS_KEY_ID');
-  const secretAccessKey = env('R2_SECRET_ACCESS_KEY');
-  const bucket = env('R2_BUCKET_NAME') || 'hostelrr-resident-photos';
-  const endpoint = env('R2_ENDPOINT') || `https://${accountId}.r2.cloudflarestorage.com`;
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !endpoint) throw new Error('R2 is not configured');
-  return { accountId, accessKeyId, secretAccessKey, bucket, endpoint };
-};
-
-const r2Client = () => {
-  const r2 = config();
-  const aws = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: 's3', region: 'auto' });
-  const objectUrl = (key: string) => `${r2.endpoint.replace(/\/$/, '')}/${r2.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
-  return {
-    exists: async (key: string) => {
-      const res = await aws.fetch(objectUrl(key), { method: 'HEAD' });
-      if (res.status === 404) return false;
-      if (!res.ok) throw new Error(`R2 object check failed (${res.status})`);
-      return true;
-    },
-    presign: async (key: string, method: 'PUT' | 'GET') => {
-      const signedUrl = new URL(objectUrl(key));
-      signedUrl.searchParams.set('X-Amz-Expires', method === 'PUT' ? '300' : '600');
-      const signed = await aws.sign(signedUrl, { method, aws: { signQuery: true } });
-      return signed.url;
-    },
-    get: async (key: string, maxSize: number) => {
-      // Bound response bytes even if a reusable PUT URL was overwritten with a
-      // much larger object after its earlier HEAD check.
-      const res = await aws.fetch(objectUrl(key), { method: 'GET', headers: { Range: `bytes=0-${maxSize}` } });
-      if (res.status !== 206) throw new Error('R2 did not honor the bounded photo read');
-      const range = res.headers.get('content-range') || '';
-      const total = Number(range.match(/^bytes 0-\d+\/(\d+)$/i)?.[1]);
-      if (!Number.isInteger(total) || total <= 0 || total > maxSize) throw new Error('Uploaded photo exceeds size limit');
-      return {
-        bytes: new Uint8Array(await res.arrayBuffer()),
-        size: total,
-        contentType: (res.headers.get('content-type') || '').split(';')[0].toLowerCase(),
-        etag: res.headers.get('etag') || '',
-      };
-    },
-    copy: async (sourceKey: string, finalKey: string, contentType: string, sourceEtag: string) => {
-      if (!sourceEtag) throw new Error('Staging object has no ETag');
-      const source = `/${r2.bucket}/${sourceKey.split('/').map(encodeURIComponent).join('/')}`;
-      const res = await aws.fetch(objectUrl(finalKey), { method: 'PUT', headers: {
-        'x-amz-copy-source': source,
-        'x-amz-copy-source-if-match': sourceEtag,
-        'x-amz-metadata-directive': 'REPLACE',
-        'Content-Type': contentType,
-      } });
-      const xml = await res.text();
-      if (!res.ok || /<Error[\s>]/i.test(xml) || !/<CopyObjectResult[\s>]/i.test(xml)) throw new Error(`R2 conditional copy failed (${res.status})`);
-      const head = await aws.fetch(objectUrl(finalKey), { method: 'HEAD' });
-      if (!head.ok || Number(head.headers.get('content-length')) <= 0 || head.headers.get('content-type')?.split(';')[0].toLowerCase() !== contentType) throw new Error('Promoted photo metadata verification failed');
-      return { size: Number(head.headers.get('content-length')), contentType: head.headers.get('content-type')!.split(';')[0].toLowerCase() };
-    },
-    delete: async (key: string) => {
-      const res = await aws.fetch(objectUrl(key), { method: 'DELETE' });
-      if (!res.ok && res.status !== 404) {
-        if (await (async () => {
-          const head = await aws.fetch(objectUrl(key), { method: 'HEAD' });
-          if (head.status === 404) return false;
-          if (!head.ok) throw new Error(`R2 object check failed (${head.status})`);
-          return true;
-        })()) throw new Error(`R2 delete failed (${res.status})`);
-        return;
-      }
-      const head = await aws.fetch(objectUrl(key), { method: 'HEAD' });
-      if (head.status === 404) return;
-      if (!head.ok) throw new Error(`R2 post-delete check failed (${head.status})`);
-      throw new Error('R2 object remains after delete');
-    },
-  };
-};
-
 async function queueStatus(admin: ReturnType<typeof createClient>) {
   const counts = await Promise.all([
     admin.from('r2_photo_delete_queue').select('id', { count: 'exact', head: true })
@@ -131,7 +55,7 @@ async function queueStatus(admin: ReturnType<typeof createClient>) {
   };
 }
 
-async function processDeleteQueue(admin: ReturnType<typeof createClient>, r2: ReturnType<typeof r2Client>, limit = 200) {
+async function processDeleteQueue(admin: ReturnType<typeof createClient>, r2: ReturnType<typeof createR2Client>, limit = 200) {
   const { data: rows, error } = await admin.rpc('claim_r2_photo_delete_queue', { p_limit: limit });
   if (error) throw error;
   let deleted = 0;
@@ -231,8 +155,8 @@ Deno.serve(async (req: Request) => {
 
     // Public join requests without a photo must not depend on R2 credentials.
     // Initialize storage only when an action actually reads or writes an object.
-    let r2: ReturnType<typeof r2Client> | undefined;
-    const getR2 = () => (r2 ??= r2Client());
+    let r2: ReturnType<typeof createR2Client> | undefined;
+    const getR2 = () => (r2 ??= createR2Client());
     if (action === 'join-reject') {
       const requestId = String(body.requestId || '');
       if (!UUID.test(requestId)) return response({ error: 'Invalid join request' }, 400);
@@ -280,7 +204,7 @@ Deno.serve(async (req: Request) => {
         return response({ ok: true });
       }
       if (new Date(upload.expires_at).getTime() < Date.now()) return response({ error: 'Upload intent expired' }, 410);
-      let object: Awaited<ReturnType<ReturnType<typeof r2Client>['get']>>;
+      let object: Awaited<ReturnType<ReturnType<typeof createR2Client>['get']>>;
       try {
         object = await getR2().get(upload.object_key, MAX_RESIDENT_SIZE);
       } catch (readError) {
@@ -470,7 +394,7 @@ Deno.serve(async (req: Request) => {
       if (intent) {
         if (intent.consumed_at || intent.aborted_at || intent.token_hash !== submitTokenHash || new Date(intent.expires_at).getTime() <= Date.now() || intent.hostel_id !== request.hostelId) return response({ error: 'Upload intent expired or invalid' }, 403);
         requestId = intent.request_id;
-        let object: Awaited<ReturnType<ReturnType<typeof r2Client>['get']>>;
+        let object: Awaited<ReturnType<ReturnType<typeof createR2Client>['get']>>;
         try {
           object = await getR2().get(intent.object_key, MAX_JOIN_SIZE);
         } catch (readError) {

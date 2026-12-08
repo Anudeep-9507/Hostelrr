@@ -17,6 +17,7 @@ import ResidentStatusCard from '../components/ResidentStatusCard';
 import { PrivatePhoto } from '../components/PrivatePhoto';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
 import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { shareRentReminderWithUpiQr } from '../lib/upiQr';
 import { reserveExternalWindow } from '../lib/openExternalUrl';
 import ResidentAvatar from '../components/ResidentAvatar';
 import { openExternalUrl } from '../lib/openExternalUrl';
@@ -228,7 +229,7 @@ export default function Residents() {
     const rentAmount = getResidentDueDisplayAmount(resident, floors);
     const dueDateDisplay = resident.dueDate ? getDayAndMonth(resident.dueDate) : 'Today';
 
-    if (hostelProfile?.upiPaymentLinksEnabled && resident.paymentStatus === 'paid') {
+    if ((hostelProfile?.upiPaymentLinksEnabled || hostelProfile?.upiQrEnabled) && resident.paymentStatus === 'paid') {
       toast.info('No rent payment is due for this resident.');
       return;
     }
@@ -252,6 +253,13 @@ export default function Residents() {
       }
     }
 
+    if (hostelProfile?.upiQrEnabled && hostelProfile.upiQrImagePath) {
+      const qrShare = await shareRentReminderWithUpiQr(message, hostelProfile.upiQrImagePath);
+      if (qrShare.shared) toast.success('Rent reminder shared with the UPI QR image.');
+      if (qrShare.shared || qrShare.cancelled) { pendingWindow?.close(); return; }
+      message = qrShare.message;
+      toast.info('QR image link added to the reminder. This device cannot attach the image directly.');
+    }
     openWhatsAppReminder(resident, message, pendingWindow);
   };
 

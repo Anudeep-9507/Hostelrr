@@ -12,6 +12,7 @@ import Onboarding from '../pages/Onboarding';
 import MonthlyOverview from '../pages/MonthlyOverview';
 import Subscription from '../pages/Subscription';
 import Notes from '../pages/Notes';
+import Expenses from '../pages/Expenses';
 
 /**
  * Protected app routes — wrapped by AuthGuard in AppRoutes.
@@ -28,6 +29,7 @@ export default function ProtectedAppRoutes() {
         <Route path={ROUTES.payments.path} element={<Payments />} />
         <Route path={ROUTES.settings.path} element={<Settings />} />
         <Route path={ROUTES.notes.path} element={<Notes />} />
+        <Route path={ROUTES.expenses.path} element={<Expenses />} />
         <Route path={ROUTES.monthlyOverview.path} element={<MonthlyOverview />} />
         <Route path={ROUTES.subscription.path} element={<Subscription />} />
       </Route>

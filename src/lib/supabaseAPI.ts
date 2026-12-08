@@ -72,6 +72,17 @@ async function callPhotoFunction<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
+async function callExpenseReceiptFunction<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('expense-receipt', { body });
+  if (error instanceof FunctionsHttpError) {
+    const payload = await error.context.clone().json().catch(() => null);
+    if (typeof payload?.error === 'string') throw new Error(payload.error);
+  }
+  if (error) throw new Error(error.message || 'Expense receipt request failed');
+  if (data?.error) throw new Error(data.error);
+  return data as T;
+}
+
 export async function getResidentPhotoUrl(residentId: string): Promise<string | undefined> {
   try {
     const result = await callPhotoFunction<{ url?: string }>({ action: 'resident-read', residentId });
@@ -177,6 +188,38 @@ export async function uploadResidentPhoto(residentId: string, file: File): Promi
 
 export async function deleteResidentPhoto(residentId: string): Promise<void> {
   await callPhotoFunction({ action: 'resident-delete', residentId });
+}
+
+const MAX_EXPENSE_RECEIPT_SIZE = 5 * 1024 * 1024;
+const EXPENSE_RECEIPT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf']);
+
+export async function uploadExpenseReceipt(expenseId: string, file: File): Promise<void> {
+  if (!EXPENSE_RECEIPT_TYPES.has(file.type)) throw new Error('Use a JPG, PNG, WebP, HEIC, or PDF file.');
+  if (file.size > MAX_EXPENSE_RECEIPT_SIZE) throw new Error('File must be 5 MB or smaller.');
+  const intent = await callExpenseReceiptFunction<{ objectKey: string; url: string }>({
+    action: 'expense-intent', expenseId, contentType: file.type, size: file.size,
+  });
+  try {
+    await uploadToPresignedUrl(intent.url, file);
+    await callExpenseReceiptFunction({ action: 'expense-finalize', expenseId, objectKey: intent.objectKey });
+  } catch (error) {
+    await callExpenseReceiptFunction({ action: 'expense-abort', expenseId, objectKey: intent.objectKey }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function getExpenseReceiptUrl(expenseId: string): Promise<string> {
+  const result = await callExpenseReceiptFunction<{ url?: string }>({ action: 'expense-read', expenseId });
+  if (!result.url) throw new Error('Receipt not found');
+  return result.url;
+}
+
+export async function removeExpenseReceipt(expenseId: string): Promise<void> {
+  await callExpenseReceiptFunction({ action: 'receipt-remove', expenseId });
+}
+
+export async function deleteExpenseRecord(expenseId: string): Promise<void> {
+  await callExpenseReceiptFunction({ action: 'expense-delete', expenseId });
 }
 
 export async function submitJoinRequestWithPhoto(
@@ -426,9 +469,12 @@ export async function fetchHostelData(userId: string) {
   const mappedHostel = {
     ...hostel,
     hostelName: hostel.name,
+    joinTermsPolicies: Array.isArray(hostel.join_terms_policies) ? hostel.join_terms_policies : [],
     reminderTemplate: hostel.reminder_template ?? null,
     upiPaymentLinksEnabled: hostel.upi_payment_links_enabled === true,
     upiAccounts: Array.isArray(hostel.upi_accounts) ? hostel.upi_accounts : [],
+    upiQrImagePath: hostel.upi_qr_image_path || null,
+    upiQrEnabled: hostel.upi_qr_enabled === true,
     ownerName: hostel.owner?.name,
     phone: hostel.phone || hostel.owner?.phone,
     email: hostel.owner?.email,
@@ -1630,7 +1676,7 @@ export async function restoreResidentDb(residentId: string) {
   return data;
 }
 
-export async function fetchPublicHostelForJoin(hostelId: string): Promise<{ id: string; hostelName: string; contactPhone?: string } | null> {
+export async function fetchPublicHostelForJoin(hostelId: string): Promise<{ id: string; hostelName: string; contactPhone?: string; joinTermsPolicies?: Array<{ title: string; description: string }> } | null> {
   // Public QR pages must never wait indefinitely if the Data API stalls.
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 12_000);
@@ -1655,6 +1701,7 @@ export async function fetchPublicHostelForJoin(hostelId: string): Promise<{ id: 
     id: hostel.id,
     hostelName: hostel.hostel_name,
     contactPhone: hostel.contact_phone || undefined,
+    joinTermsPolicies: Array.isArray(hostel.join_terms_policies) ? hostel.join_terms_policies : [],
   } : null;
 }
 
@@ -1728,6 +1775,15 @@ export async function updateHostelData(userId: string, hostelId: string, updated
     }
     if (updatedProfile.upiAccounts !== undefined) {
       hostelUpdate.upi_accounts = updatedProfile.upiAccounts;
+    }
+    if (updatedProfile.upiQrImagePath !== undefined) {
+      hostelUpdate.upi_qr_image_path = updatedProfile.upiQrImagePath || null;
+    }
+    if (updatedProfile.upiQrEnabled !== undefined) {
+      hostelUpdate.upi_qr_enabled = updatedProfile.upiQrEnabled === true;
+    }
+    if (updatedProfile.joinTermsPolicies !== undefined) {
+      hostelUpdate.join_terms_policies = updatedProfile.joinTermsPolicies;
     }
     const { error: hostelError } = await supabase
       .from('hostels')

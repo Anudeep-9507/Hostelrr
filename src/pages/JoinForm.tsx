@@ -5,6 +5,7 @@ import { fetchPublicHostelForJoin, submitJoinRequestWithPhoto } from '../lib/sup
 import { getWhatsAppUrl } from '../lib/utils';
 import { openExternalUrl } from '../lib/openExternalUrl';
 import { toast } from 'sonner';
+import { COMMON_JOIN_TERMS, configuredJoinPolicySections, JOIN_TERMS_ACCEPTANCE_TEXT, type HostelJoinPolicy } from '../lib/joinTerms';
 
 type TurnstileApi = {
   render: (container: HTMLElement, options: Record<string, unknown>) => string;
@@ -68,19 +69,29 @@ export default function JoinForm() {
   const [turnstileError, setTurnstileError] = useState('');
   const [turnstileLoading, setTurnstileLoading] = useState(false);
   const [turnstileRetrying, setTurnstileRetrying] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsError, setTermsError] = useState('');
+  const [showTerms, setShowTerms] = useState(false);
   const turnstileErrorRef = useRef<HTMLParagraphElement>(null);
   const [turnstileAttempt, setTurnstileAttempt] = useState(0);
   const turnstileErrorCount = useRef(0);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
   const turnstileSiteKey = import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '';
-  const [hostel, setHostel] = useState<{ id: string; hostelName: string; contactPhone?: string } | null>(null);
+  const [hostel, setHostel] = useState<{ id: string; hostelName: string; contactPhone?: string; joinTermsPolicies?: HostelJoinPolicy[] } | null>(null);
   const [isLoadingHostel, setIsLoadingHostel] = useState(true);
   const [hostelLoadAttempt, setHostelLoadAttempt] = useState(0);
   const { slug } = useParams<{ slug: string }>();
   const hostelName = hostel?.hostelName || 'Hostel';
   const hostelId = hostel?.id;
   const ownerPhone = hostel?.contactPhone?.replace(/[^\d+]/g, '') || '';
+  const declarationSection = COMMON_JOIN_TERMS.filter(section => section.title === 'Declaration');
+  const termsSections = [
+    ...COMMON_JOIN_TERMS.filter(section => section.title !== 'Declaration'),
+    ...configuredJoinPolicySections(hostel?.joinTermsPolicies || []),
+    ...declarationSection,
+  ];
+  const isSubmitDisabled = isSubmitting || isLoadingHostel || !hostelId || !isRequiredFieldsValid || Boolean(photoFile && (turnstileLoading || !turnstileToken));
   const ownerWhatsAppUrl = getWhatsAppUrl(ownerPhone, `Hello, I'm interested in joining ${hostelName}.`);
 
   const areJoinFormFieldsValid = (form: HTMLFormElement) => {
@@ -244,7 +255,12 @@ export default function JoinForm() {
     e.preventDefault();
 
     setErrorMsg('');
+    setTermsError('');
     const form = e.currentTarget;
+    if (!termsAccepted) {
+      setTermsError('Please tick this box to agree to the hostel terms.');
+      return;
+    }
     const formData = new FormData(form);
     const phone = String(formData.get('phone') || '').replace(/\D/g, '').slice(-10);
     const emergencyContact = String(formData.get('emergencyContact') || '').replace(/\D/g, '').slice(-10);
@@ -711,11 +727,33 @@ export default function JoinForm() {
                 </div>}
               </div>
 
-              <div className="pt-4">
+              <section className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <label className="flex cursor-pointer items-start gap-3 text-xs leading-5 text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={termsAccepted}
+                      aria-invalid={Boolean(termsError)}
+                      aria-describedby={termsError ? 'join-terms-error' : undefined}
+                      onChange={(event) => {
+                        setTermsAccepted(event.target.checked);
+                        setTermsError('');
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-indigo-600"
+                    />
+                    <span>{JOIN_TERMS_ACCEPTANCE_TEXT}</span>
+                  </label>
+                  <button type="button" onClick={() => setShowTerms(true)} className="shrink-0 text-xs font-bold text-indigo-700 underline underline-offset-2">View terms</button>
+                </div>
+                {termsError && <p id="join-terms-error" role="alert" className="mt-2 text-xs font-medium text-red-600">{termsError}</p>}
+              </section>
+
+              <div className="pt-1">
                 <button
                   type="submit"
-                  disabled={isSubmitting || isLoadingHostel || !hostelId || !isRequiredFieldsValid || Boolean(photoFile && (turnstileLoading || !turnstileToken))}
-                  className="w-full bg-[#155dfc] hover:bg-[#0d4de8] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-4 rounded-xl shadow-lg shadow-[#155dfc]/30 transition-all active:scale-[0.98]"
+                  disabled={isSubmitDisabled}
+                  aria-disabled={isSubmitDisabled || !termsAccepted}
+                  className={`w-full bg-[#155dfc] hover:bg-[#0d4de8] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-4 rounded-xl shadow-lg shadow-[#155dfc]/30 transition-all active:scale-[0.98] ${!termsAccepted ? 'opacity-60 cursor-not-allowed' : ''}`}
                 >
                   {isSubmitting ? 'Submitting...' : photoFile && !turnstileToken ? 'Complete Photo Verification' : 'Submit Request'}
                 </button>
@@ -734,6 +772,20 @@ export default function JoinForm() {
                 </p>
               </div>
             </form>
+            {showTerms && (
+              <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4" role="presentation" onClick={() => setShowTerms(false)}>
+                <section role="dialog" aria-modal="true" aria-labelledby="full-terms-title" className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl" onClick={(event) => event.stopPropagation()}>
+                  <header className="flex items-start justify-between gap-3 border-b border-slate-100 p-5 sm:p-6">
+                    <div><h2 id="full-terms-title" className="text-lg font-extrabold text-slate-900">Hostel / PG Accommodation Terms &amp; Conditions</h2><p className="mt-1 text-sm text-slate-500">{hostelName}</p></div>
+                    <button type="button" onClick={() => setShowTerms(false)} aria-label="Close terms" className="rounded-xl p-2 text-slate-500 hover:bg-slate-100">✕</button>
+                  </header>
+                  <div className="space-y-5 overflow-y-auto p-5 sm:p-6">
+                    {termsSections.map((section) => <section key={section.title}><h3 className="text-sm font-bold text-slate-900">{section.title}</h3><ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-slate-600">{section.items.map((item, index) => <li key={index}>{item}</li>)}</ul></section>)}
+                  </div>
+                  <footer className="border-t border-slate-100 p-4 sm:p-5"><button type="button" onClick={() => { setTermsAccepted(true); setTermsError(''); setShowTerms(false); }} className="w-full rounded-xl bg-[#155dfc] px-4 py-3 text-sm font-bold text-white">I agree</button></footer>
+                </section>
+              </div>
+            )}
           </div>
         </div>
       </div>

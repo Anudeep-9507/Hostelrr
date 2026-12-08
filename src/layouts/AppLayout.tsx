@@ -16,7 +16,9 @@ import {
   X,
   LogOut,
   HelpCircle,
-  History
+  History,
+  ChevronDown,
+  UserRound
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
@@ -38,6 +40,7 @@ export default function AppLayout() {
   const location = useLocation();
   const scroller = useSmoothScroll<HTMLDivElement>({ resetKey: location.pathname });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isPersonalOpen, setIsPersonalOpen] = useState(true);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -460,6 +463,18 @@ export default function AppLayout() {
                </button>
              )
            })}
+           <div className="pt-1">
+             <button type="button" onClick={() => setIsPersonalOpen(value => !value)} title={isSidebarCollapsed ? 'Personal' : undefined} className={cn("w-full flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-sm font-medium", activeTab === 'personal' ? "border-blue-100 bg-blue-50/70 text-blue-800" : "border-transparent text-slate-600 hover:bg-slate-100/70", isSidebarCollapsed && "md:justify-center")}>
+               <span className="flex items-center gap-3"><UserRound className="h-5 w-5 text-slate-400"/><span className={cn(isSidebarCollapsed ? "md:hidden" : "")}>Personal</span></span>
+               <ChevronDown className={cn("h-4 w-4 transition-transform", isPersonalOpen && "rotate-180", isSidebarCollapsed && "md:hidden")}/>
+             </button>
+             {isPersonalOpen && <div className={cn("mt-1 space-y-1", !isSidebarCollapsed && "ml-4 border-l border-slate-200 pl-2", isSidebarCollapsed && "md:mt-1")}>
+               {[{id:'notes', label:'Notes', path:ROUTES.notes.path, icon:ROUTES.notes.icon!},{id:'expenses', label:'Expenses', path:ROUTES.expenses.path, icon:ROUTES.expenses.icon!}].map(item => {
+                 const Icon = item.icon; const selected = location.pathname === item.path;
+                 return <button key={item.id} type="button" onClick={() => { if (subscriptionReadOnly) promptSubscriptionRenewal(); else navigate(item.path); setIsMobileMenuOpen(false); }} title={isSidebarCollapsed ? item.label : undefined} className={cn("group relative flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-sm", isSidebarCollapsed && "md:justify-center", selected ? "border-blue-100 bg-blue-50 text-blue-800 font-semibold" : "border-transparent text-slate-600 hover:bg-slate-100/70")}><Icon className={cn("h-4 w-4 shrink-0",selected?"text-blue-600":"text-slate-400")}/><span className={cn(isSidebarCollapsed && "md:hidden")}>{item.label}</span></button>
+               })}
+             </div>}
+           </div>
 
 {/* Help button — mobile sidebar only */}
           <button

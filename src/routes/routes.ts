@@ -1,4 +1,4 @@
-import { LucideIcon, LayoutDashboard, BedDouble, Users, IndianRupee, Settings, StickyNote, CreditCard } from 'lucide-react';
+import { LucideIcon, LayoutDashboard, BedDouble, Users, IndianRupee, Settings, StickyNote, CreditCard, Wallet } from 'lucide-react';
 
 // Route metadata with path + label
 export interface RouteConfig {
@@ -16,6 +16,7 @@ export const ROUTES = {
   subscription: { path: '/subscription', label: 'Subscription', icon: CreditCard },
   settings: { path: '/settings', label: 'Settings', icon: Settings },
   notes: { path: '/notes', label: 'Notes', icon: StickyNote },
+  expenses: { path: '/expenses', label: 'Expenses', icon: Wallet },
   monthlyOverview: { path: '/monthly-overview', label: 'Monthly Overview' },
   adminSubscriptions: { path: '/admin/subscriptions', label: 'Subscription Admin' },
   login: { path: '/login', label: 'Log In' },
@@ -24,7 +25,7 @@ export const ROUTES = {
   join: { path: '/join', label: 'Join' }, // used as prefix: /join/:slug
 } as const;
 // Route keys that have icons (for sidebar use)
-export type SidebarRouteKey = 'dashboard' | 'rooms' | 'residents' | 'payments' | 'subscription' | 'notes' | 'settings';
+export type SidebarRouteKey = 'dashboard' | 'rooms' | 'residents' | 'payments' | 'subscription' | 'settings';
 
 // Sidebar navigation items in display order
 export const SIDEBAR_NAV_ITEMS: { routeKey: SidebarRouteKey; tabId: string }[] = [
@@ -33,7 +34,6 @@ export const SIDEBAR_NAV_ITEMS: { routeKey: SidebarRouteKey; tabId: string }[] =
   { routeKey: 'residents', tabId: 'residents' },
   { routeKey: 'payments', tabId: 'payments' },
   { routeKey: 'subscription', tabId: 'subscription' },
-  { routeKey: 'notes', tabId: 'notes' },
   { routeKey: 'settings', tabId: 'settings' },
 ];
 
@@ -44,7 +44,7 @@ export const TAB_TO_ROUTE: Record<string, string> = {
   residents: ROUTES.residents.path,
   payments: ROUTES.payments.path,
   subscription: ROUTES.subscription.path,
-  notes: ROUTES.notes.path,
+  expenses: ROUTES.expenses.path,
   settings: ROUTES.settings.path,
 };
 
@@ -55,6 +55,7 @@ export const ROUTE_TO_TAB: Record<string, string> = {
   [ROUTES.residents.path]: 'residents',
   [ROUTES.payments.path]: 'payments',
   [ROUTES.subscription.path]: 'subscription',
-  [ROUTES.notes.path]: 'notes',
+  [ROUTES.notes.path]: 'personal',
+  [ROUTES.expenses.path]: 'personal',
   [ROUTES.settings.path]: 'settings',
 };

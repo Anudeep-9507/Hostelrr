@@ -11,6 +11,7 @@ import { PrivatePhotoLink } from '../components/PrivatePhoto';
 import { toast } from 'sonner';
 import { buildRentReminderMessage } from '../lib/reminderTemplate';
 import { appendOptionalRentPaymentLink } from '../lib/upiPaymentLinks';
+import { shareRentReminderWithUpiQr } from '../lib/upiQr';
 import { reserveExternalWindow } from '../lib/openExternalUrl';
 import { CurrencyNumberFlow } from '../components/ui/number-flow';
 import ResidentAvatar from '../components/ResidentAvatar';
@@ -695,7 +696,7 @@ export default function Dashboard() {
                             toast.error('Invalid Indian mobile number');
                             return;
                           }
-                          if (hostelProfile?.upiPaymentLinksEnabled && r.paymentStatus === 'paid') {
+                          if ((hostelProfile?.upiPaymentLinksEnabled || hostelProfile?.upiQrEnabled) && r.paymentStatus === 'paid') {
                             toast.info('No rent payment is due for this resident.');
                             return;
                           }
@@ -716,6 +717,13 @@ export default function Dashboard() {
                               toast.error('Could not prepare UPI payment link. Reminder was not opened.');
                               return;
                             }
+                          }
+                          if (hostelProfile?.upiQrEnabled && hostelProfile.upiQrImagePath) {
+                            const qrShare = await shareRentReminderWithUpiQr(msg, hostelProfile.upiQrImagePath);
+                            if (qrShare.shared) toast.success('Rent reminder shared with the UPI QR image.');
+                            if (qrShare.shared || qrShare.cancelled) { pendingWindow?.close(); return; }
+                            msg = qrShare.message;
+                            toast.info('QR image link added to the reminder. This device cannot attach the image directly.');
                           }
                           const waUrl = getWhatsAppUrl(r.phone, msg);
                           if (!waUrl) {

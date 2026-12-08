@@ -25,7 +25,7 @@ const APP_HOST = 'app.hostelrr.in';
 const MARKETING_HOSTS = new Set(['hostelrr.in', 'www.hostelrr.in']);
 const MARKETING_PATHS = new Set(['/', '/pricing', '/about', '/contact']);
 const APP_PATHS = new Set([
-  '/dashboard', '/rooms', '/residents', '/payments', '/settings', '/notes',
+  '/dashboard', '/rooms', '/residents', '/payments', '/settings', '/notes', '/expenses',
   '/monthly-overview', '/subscription', '/onboarding', '/signin', '/login',
   '/signup', '/admin', '/admin/login', '/join',
 ]);

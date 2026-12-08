@@ -32,6 +32,8 @@ import {
   Layers,
   DoorOpen,
   BedDouble,
+  QrCode,
+  Upload,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -43,7 +45,9 @@ import { DEFAULT_RENT_REMINDER_TEMPLATE, getEditableReminderTemplate, getReminde
 import TemplateEditor from '../components/TemplateEditor';
 import NativePushSettings from '../components/NativePushSettings';
 import { validateUpiAccounts, type UpiAccount } from '../lib/upiPaymentLinkRules';
+import { deleteHostelUpiQr, getUpiQrPublicUrl, uploadHostelUpiQr } from '../lib/upiQr';
 import PropertyResidentsList from '../components/PropertyResidentsList';
+import type { HostelJoinPolicy } from '../lib/joinTerms';
 
 type SettingsTab = 'hostel' | 'layout' | 'reminders' | 'notifications' | 'security' | 'support';
 
@@ -113,9 +117,13 @@ export default function Settings() {
   const [templateBeforeEdit, setTemplateBeforeEdit] = useState('');
   const [upiPaymentLinksEnabled, setUpiPaymentLinksEnabled] = useState(false);
   const [upiAccounts, setUpiAccounts] = useState<UpiAccount[]>([]);
+  const [upiQrEnabled, setUpiQrEnabled] = useState(false);
+  const [isUploadingUpiQr, setIsUploadingUpiQr] = useState(false);
+  const upiQrInputRef = useRef<HTMLInputElement>(null);
   const [roomEdits, setRoomEdits] = useState<Record<string, { number: string; sharing: number }>>({});
   const [savingFloorId, setSavingFloorId] = useState<string | null>(null);
   const [expandedFloorId, setExpandedFloorId] = useState<string | null>(null);
+  const [joinPolicyForm, setJoinPolicyForm] = useState<HostelJoinPolicy[]>([]);
 
   useEffect(() => {
     const updateFullscreenState = () => setIsLayoutFullscreen(document.fullscreenElement === propertyLayoutRef.current);
@@ -195,12 +203,18 @@ export default function Settings() {
   useEffect(() => {
     setReminderTemplate(getEditableReminderTemplate(hostelProfile?.reminderTemplate || DEFAULT_RENT_REMINDER_TEMPLATE));
     setUpiPaymentLinksEnabled(hostelProfile?.upiPaymentLinksEnabled === true);
+    setUpiQrEnabled(hostelProfile?.upiQrEnabled === true);
     setUpiAccounts(Array.isArray(hostelProfile?.upiAccounts) ? hostelProfile.upiAccounts.map((account: any) => ({
       upiId: String(account?.upiId || ''),
       displayName: String(account?.displayName || ''),
       isPrimary: account?.isPrimary === true,
     })) : []);
-  }, [hostelProfile?.id, hostelProfile?.reminderTemplate, hostelProfile?.upiPaymentLinksEnabled, hostelProfile?.upiAccounts]);
+  }, [hostelProfile?.id, hostelProfile?.reminderTemplate, hostelProfile?.upiPaymentLinksEnabled, hostelProfile?.upiAccounts, hostelProfile?.upiQrEnabled]);
+
+  useEffect(() => {
+    const policies = Array.isArray(hostelProfile?.joinTermsPolicies) ? hostelProfile.joinTermsPolicies : [];
+    setJoinPolicyForm(policies.map((policy: any) => ({ title: String(policy?.title || ''), description: String(policy?.description || '') })));
+  }, [hostelProfile?.id, hostelProfile?.joinTermsPolicies]);
 
   useEffect(() => {
     setIsHostelDetailsDirty(false);
@@ -233,8 +247,35 @@ export default function Settings() {
     }))
     : [];
   const hasUpiSettingsChanges = upiPaymentLinksEnabled !== (hostelProfile?.upiPaymentLinksEnabled === true)
+    || upiQrEnabled !== (hostelProfile?.upiQrEnabled === true)
     || JSON.stringify(normalizeUpiAccounts(upiAccounts)) !== JSON.stringify(normalizeUpiAccounts(savedUpiAccounts));
   const hasReminderTemplateChanges = reminderTemplate.trimEnd() !== templateBeforeEdit.trimEnd();
+  const savedJoinPolicyForm: HostelJoinPolicy[] = Array.isArray(hostelProfile?.joinTermsPolicies)
+    ? hostelProfile.joinTermsPolicies.map((policy: any) => ({ title: String(policy?.title || ''), description: String(policy?.description || '') }))
+    : [];
+  const hasJoinPolicyChanges = JSON.stringify(joinPolicyForm) !== JSON.stringify(savedJoinPolicyForm);
+
+  const handleSaveJoinPolicies = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSaving || !hasJoinPolicyChanges || !hostelProfile) return;
+    const hasIncompletePolicy = joinPolicyForm.some(policy => !policy.title.trim() || !policy.description.trim());
+    if (hasIncompletePolicy) {
+      toast.error('Add both a title and description for each policy.');
+      return;
+    }
+    const policies = joinPolicyForm
+      .map(policy => ({ title: policy.title.trim(), description: policy.description.trim() }))
+      .filter(policy => policy.title && policy.description);
+    setIsSaving(true);
+    try {
+      await updateHostelProfile({ ...hostelProfile, joinTermsPolicies: policies });
+      toast.success('Accommodation terms and policies saved.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save accommodation policies.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const hasHostelDetailsChanges = (form: HTMLFormElement) => {
     const formData = new FormData(form);
@@ -294,6 +335,10 @@ export default function Settings() {
       toast.error('Add a UPI ID before enabling payment links.');
       return;
     }
+    if (upiQrEnabled && !hostelProfile?.upiQrImagePath) {
+      toast.error('Upload a UPI QR image before enabling QR reminders.');
+      return;
+    }
     const validationError = validateUpiAccounts(accounts);
     if (validationError) {
       toast.error(validationError);
@@ -305,13 +350,55 @@ export default function Settings() {
         ...hostelProfile,
         upiPaymentLinksEnabled,
         upiAccounts: accounts,
+        upiQrEnabled,
       });
-      toast.success('UPI payment link settings saved.');
+      toast.success('UPI payment settings saved.');
     } catch (error) {
       console.error('Failed to save UPI payment link settings:', error);
       toast.error('Failed to save UPI payment link settings.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleUpiQrFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !hostelProfile?.id || isUploadingUpiQr) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      toast.error('Choose a PNG or JPG image.');
+      return;
+    }
+    if (!file.size || file.size > 3 * 1024 * 1024) {
+      toast.error('QR image must be 3 MB or smaller.');
+      return;
+    }
+    setIsUploadingUpiQr(true);
+    try {
+      const uploaded = await uploadHostelUpiQr(hostelProfile.id, file);
+      await updateHostelProfile({ ...hostelProfile, upiQrImagePath: uploaded.path });
+      toast.success('UPI QR image uploaded.');
+    } catch (error) {
+      console.error('UPI QR upload failed:', error);
+      toast.error(error instanceof Error ? error.message : 'Could not upload UPI QR image.');
+    } finally {
+      setIsUploadingUpiQr(false);
+    }
+  };
+
+  const handleRemoveUpiQr = async () => {
+    if (!hostelProfile?.id || isUploadingUpiQr || !hostelProfile.upiQrImagePath) return;
+    setIsUploadingUpiQr(true);
+    try {
+      await deleteHostelUpiQr(hostelProfile.id);
+      await updateHostelProfile({ ...hostelProfile, upiQrImagePath: null, upiQrEnabled: false });
+      setUpiQrEnabled(false);
+      toast.success('UPI QR image removed.');
+    } catch (error) {
+      console.error('UPI QR removal failed:', error);
+      toast.error(error instanceof Error ? error.message : 'Could not remove UPI QR image.');
+    } finally {
+      setIsUploadingUpiQr(false);
     }
   };
 
@@ -632,6 +719,20 @@ export default function Settings() {
               <button type="submit" disabled={isSaving || !isHostelDetailsDirty} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 transition hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50"><Save size={16} /> Save changes</button>
             </div>
           </form>
+          <div className="border-t border-slate-100">
+            <div className="px-5 pt-6 sm:px-7"><h3 className="text-base font-extrabold text-slate-900">Accommodation Terms &amp; Policies</h3><p className="mt-1 text-sm leading-6 text-slate-500">Add policies to show in this hostel’s joining form.</p></div>
+            <form onSubmit={(event) => void handleSaveJoinPolicies(event)} className="space-y-5 p-5 pt-4 sm:p-7 sm:pt-5">
+              <div className="space-y-4">
+                {joinPolicyForm.map((policy, index) => <div key={index} className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2">
+                  <Field label="Policy title"><input maxLength={100} value={policy.title} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} className={fieldClassName} placeholder="e.g. Visitor hours" /></Field>
+                  <Field label="Description"><textarea maxLength={1000} rows={3} value={policy.description} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} className={fieldClassName} placeholder="Describe this hostel policy" /></Field>
+                  <div className="flex justify-end sm:col-span-2"><button type="button" onClick={() => setJoinPolicyForm(current => current.filter((_, itemIndex) => itemIndex !== index))} className="min-h-9 rounded-lg px-3 text-xs font-bold text-rose-600 hover:bg-rose-50">Remove policy</button></div>
+                </div>)}
+                <button type="button" onClick={() => setJoinPolicyForm(current => [...current, { title: '', description: '' }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><Plus size={15} />Add policy</button>
+              </div>
+              <div className="flex justify-end border-t border-slate-100 pt-4"><button type="submit" disabled={isSaving || !hasJoinPolicyChanges} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={16} />{isSaving ? 'Saving…' : 'Save terms & policies'}</button></div>
+            </form>
+          </div>
         </motion.section>
       );
     }
@@ -761,6 +862,34 @@ export default function Settings() {
                 </div>)}
                 <button type="button" onClick={() => setUpiAccounts(current => [...current, { upiId: '', displayName: '', isPrimary: current.length === 0 }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"><Plus size={15} /> Add UPI ID</button>
               </div>}
+            </div>
+            <div className="space-y-5 rounded-2xl border border-slate-200 p-4 sm:p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="flex items-center gap-2 text-sm font-extrabold text-slate-800"><QrCode size={17} /> UPI QR Code</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Let residents pay hostel rent by scanning your UPI QR code.</p>
+                </div>
+                <button type="button" role="switch" aria-checked={upiQrEnabled} aria-label="Include QR code in WhatsApp reminders" disabled={!hostelProfile?.upiQrImagePath} onClick={() => setUpiQrEnabled(value => !value)} className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40', upiQrEnabled ? 'bg-[#155dfc]' : 'bg-slate-300')}><span className={cn('absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform', upiQrEnabled ? 'left-6' : 'left-1')} /></button>
+              </div>
+              {hostelProfile?.upiQrImagePath ? (
+                <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center">
+                  <img src={getUpiQrPublicUrl(hostelProfile.upiQrImagePath)} alt="Hostel UPI QR code" className="h-44 w-44 rounded-xl border border-slate-200 bg-white object-contain p-2" />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => upiQrInputRef.current?.click()} disabled={isUploadingUpiQr} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"><Upload size={15} /> Replace QR</button>
+                    <button type="button" onClick={() => void handleRemoveUpiQr()} disabled={isUploadingUpiQr} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-rose-600 disabled:opacity-50"><Trash2 size={15} /> Remove</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-7 text-center">
+                  <QrCode size={30} className="text-slate-400" />
+                  <p className="text-sm font-bold text-slate-700">No UPI QR image uploaded</p>
+                  <p className="text-xs text-slate-500">Upload the static QR image provided by your UPI app.</p>
+                  <button type="button" onClick={() => upiQrInputRef.current?.click()} disabled={isUploadingUpiQr} className="mt-2 inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"><Upload size={15} /> Upload QR image</button>
+                </div>
+              )}
+              <input ref={upiQrInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={event => void handleUpiQrFileChange(event)} />
+              <p className="text-xs text-slate-500">PNG or JPG · Maximum 3 MB. The QR image is publicly readable so residents can open it without signing in; only your authenticated owner account can upload or remove it.</p>
+              {isUploadingUpiQr && <p className="text-xs font-semibold text-blue-600">Updating QR image…</p>}
               <div className="flex justify-end border-t border-slate-100 pt-4">
                 <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving || !hasUpiSettingsChanges} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
               </div>

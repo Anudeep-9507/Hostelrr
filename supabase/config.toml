@@ -4,6 +4,14 @@
 # constrained by one-time upload intents, rate limits, and database checks.
 verify_jwt = false
 
+[functions.expense-receipt]
+# Function validates the access token and expense ownership before every action.
+verify_jwt = false
+
+# Owner-only QR upload endpoint; gateway JWT verification remains enabled.
+[functions.hostel-upi-qr]
+verify_jwt = true
+
 [functions.push-devices]
 # New publishable API keys are not JWTs; the function verifies the user access
 # token itself with Supabase Auth before deriving token ownership.

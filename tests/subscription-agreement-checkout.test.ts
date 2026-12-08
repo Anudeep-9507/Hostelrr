@@ -16,8 +16,8 @@ test('hostels without a subscription row see setup guidance and no checkout', ()
 test('owner pricing and checkout use only the agreement quote', () => {
   assert.match(page, /quoteHostelSubscriptionPrice\(hostelProfile\.id\)/);
   assert.match(page, /agreementPriced = Boolean\(quoteDetails\?\.agreement_revision_id\)/);
-  assert.match(page, /Payment processing charge/);
-  assert.match(page, /Total payable/);
+  assert.match(page, /Payment processing fee/);
+  assert.match(page, /All-inclusive total payable/);
   assert.match(page, /minimumFractionDigits: 2, maximumFractionDigits: 2/);
   assert.match(page, /!paidActive \|\| renewalWindowOpen/);
   assert.match(supabaseApi, /body: \{ hostelId, requestKey \}/);
@@ -31,6 +31,7 @@ test('pending order resumes from its stored snapshot without catalog inputs', ()
 
 test('lifetime subscriptions skip agreement pricing and expiry messaging', () => {
   assert.match(page, /subscription\?\.billing_period === 'lifetime' \|\| latestPayment\?\.source === 'lifetime'/);
+  assert.match(page, /lifetimeActive \? 'Lifetime access' :/);
   assert.match(page, /!lifetimePlan && !quoting && !quote/);
   assert.match(page, /latestPayment\?\.source === 'lifetime' \? <div[^>]*>Lifetime subscription payment recorded\./);
   assert.doesNotMatch(page, /valid for 10 years|No recurring payment is due|Valid through: <strong>/);
