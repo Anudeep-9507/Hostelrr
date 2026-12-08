@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, ArrowLeft, Check, CalendarDays, User2, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { OWNER_TERMS } from '../lib/ownerTerms';
 
 const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -20,6 +21,7 @@ export default function Onboarding() {
   const { completeOnboarding } = useApp();
   const [step, setStep] = useState(1);
   const [isFinishing, setIsFinishing] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
   const totalSteps = 4; // Exclude welcome screen from count
 
 
@@ -30,7 +32,8 @@ export default function Onboarding() {
   const [state, setState] = useState('');
   const [country, setCountry] = useState('India');
   const [pincode, setPincode] = useState('');
-  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [googleMapsLink, setGoogleMapsLink] = useState('');
 
   // Step 3
   const [numFloors, setNumFloors] = useState<number | null>(null);
@@ -110,7 +113,8 @@ export default function Onboarding() {
 
     try {
       await completeOnboarding({
-        hostelName, ownerName, phone, state, country, pincode,
+        hostelName, ownerName, phone, state, country, pincode, googleMapsLink,
+        ownerTermsAccepted: termsAccepted,
         numFloors: getEffectiveFloors(),
         numRooms: calculateTotalRoomsFromSharing() || getTotalRoomsFromFloors() || parseInt(numRooms || '0'),
         roomsPerFloor,
@@ -288,18 +292,25 @@ export default function Onboarding() {
                         className={inputClass}
                       />
                   </div>
+                  <div>
+                    <label className={labelClass}>Google Maps Link <span className="font-normal text-gray-400">(optional)</span></label>
+                    <input type="url" value={googleMapsLink} onChange={e => setGoogleMapsLink(e.target.value)} placeholder="https://maps.google.com/..." className={inputClass} />
+                  </div>
                 </div>
                 </div>
 
-                <label className="flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3 text-sm text-gray-600">
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3 text-sm text-gray-600">
+                  <label className="flex items-start gap-3">
                   <input
                     type="checkbox"
                     checked={termsAccepted}
                     onChange={e => setTermsAccepted(e.target.checked)}
                     className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
                   />
-                  <span>I agree to the Terms and Conditions.</span>
-                </label>
+                  <span>I agree to the Hostel Owner Terms of Service &amp; Platform Usage Agreement.</span>
+                  </label>
+                  <button type="button" onClick={() => setShowTerms(true)} className="shrink-0 text-xs font-bold text-blue-700 underline">View terms</button>
+                </div>
 
                 <div className="pt-3 flex gap-3">
                   <button onClick={prevStep} className="p-3 bg-gray-50 text-gray-600 hover:bg-gray-100 rounded-xl transition-colors shrink-0">
@@ -705,6 +716,20 @@ export default function Onboarding() {
           </AnimatePresence>
         </div>
       </div>
+      {showTerms && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4" role="presentation" onClick={() => setShowTerms(false)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="owner-terms-title" className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl" onClick={event => event.stopPropagation()}>
+            <header className="flex items-start justify-between gap-3 border-b border-slate-100 p-5">
+              <h2 id="owner-terms-title" className="text-lg font-extrabold text-slate-900">Hostel Owner Terms of Service &amp; Platform Usage Agreement</h2>
+              <button type="button" onClick={() => setShowTerms(false)} aria-label="Close terms" className="rounded-xl p-2 text-slate-500 hover:bg-slate-100">✕</button>
+            </header>
+            <pre className="overflow-y-auto whitespace-pre-wrap p-5 font-sans text-sm leading-6 text-slate-700">{OWNER_TERMS}</pre>
+            <footer className="border-t border-slate-100 p-4">
+              <button type="button" onClick={() => { setTermsAccepted(true); setShowTerms(false); }} className="w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white">I agree</button>
+            </footer>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

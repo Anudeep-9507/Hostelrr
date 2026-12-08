@@ -33,6 +33,11 @@ import {
   DoorOpen,
   BedDouble,
   QrCode,
+  Link2,
+  Eye,
+  EyeOff,
+  Settings2,
+  ChevronDown,
   Upload,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -100,6 +105,8 @@ export default function Settings() {
   const { hostelProfile, updateHostelProfile, showBedLayout, setShowBedLayout, session, residents, pastResidents, joinRequests, floors, openSupportModal, sharingRentMap, updateRoomSetup, syncStateWithDb } = useApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>('hostel');
   const [propertyLayoutTab, setPropertyLayoutTab] = useState<'rooms' | 'residents'>('rooms');
+  const [reminderTab, setReminderTab] = useState<'upi-links' | 'qr'>('upi-links');
+  const [visibleUpiIds, setVisibleUpiIds] = useState<Record<number, boolean>>({});
   const [isLayoutFullscreen, setIsLayoutFullscreen] = useState(false);
   const [useLayoutFullscreenFallback, setUseLayoutFullscreenFallback] = useState(false);
   const propertyLayoutRef = useRef<HTMLDivElement>(null);
@@ -119,17 +126,36 @@ export default function Settings() {
   const [upiAccounts, setUpiAccounts] = useState<UpiAccount[]>([]);
   const [upiQrEnabled, setUpiQrEnabled] = useState(false);
   const [isUploadingUpiQr, setIsUploadingUpiQr] = useState(false);
+  const [isQrMenuOpen, setIsQrMenuOpen] = useState(false);
   const upiQrInputRef = useRef<HTMLInputElement>(null);
+  const qrMenuRef = useRef<HTMLDivElement>(null);
   const [roomEdits, setRoomEdits] = useState<Record<string, { number: string; sharing: number }>>({});
   const [savingFloorId, setSavingFloorId] = useState<string | null>(null);
   const [expandedFloorId, setExpandedFloorId] = useState<string | null>(null);
   const [joinPolicyForm, setJoinPolicyForm] = useState<HostelJoinPolicy[]>([]);
+  const [isPolicyEditing, setIsPolicyEditing] = useState(false);
 
   useEffect(() => {
     const updateFullscreenState = () => setIsLayoutFullscreen(document.fullscreenElement === propertyLayoutRef.current);
     document.addEventListener('fullscreenchange', updateFullscreenState);
     return () => document.removeEventListener('fullscreenchange', updateFullscreenState);
   }, []);
+
+  useEffect(() => {
+    if (!isQrMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (qrMenuRef.current && !qrMenuRef.current.contains(event.target as Node)) setIsQrMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsQrMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isQrMenuOpen]);
 
   const togglePropertyLayoutFullscreen = async () => {
     if (isLayoutFullscreen || useLayoutFullscreenFallback) {
@@ -255,6 +281,11 @@ export default function Settings() {
     : [];
   const hasJoinPolicyChanges = JSON.stringify(joinPolicyForm) !== JSON.stringify(savedJoinPolicyForm);
 
+  const handleCancelJoinPolicyEdit = () => {
+    setJoinPolicyForm(savedJoinPolicyForm);
+    setIsPolicyEditing(false);
+  };
+
   const handleSaveJoinPolicies = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSaving || !hasJoinPolicyChanges || !hostelProfile) return;
@@ -269,6 +300,7 @@ export default function Settings() {
     setIsSaving(true);
     try {
       await updateHostelProfile({ ...hostelProfile, joinTermsPolicies: policies });
+      setIsPolicyEditing(false);
       toast.success('Accommodation terms and policies saved.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save accommodation policies.');
@@ -326,6 +358,24 @@ export default function Settings() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const toggleUpiIdVisibility = (index: number) => {
+    setVisibleUpiIds(current => ({ ...current, [index]: !current[index] }));
+  };
+
+  const addUpiAccount = () => {
+    setUpiAccounts(current => [...current, { upiId: '', displayName: '', isPrimary: current.length === 0 }]);
+    setVisibleUpiIds(current => ({ ...current, [upiAccounts.length]: true }));
+  };
+
+  const removeUpiAccount = (index: number) => {
+    setUpiAccounts(current => {
+      const remaining = current.filter((_, i) => i !== index);
+      if (current[index]?.isPrimary && remaining.length) remaining[0] = { ...remaining[0], isPrimary: true };
+      return remaining;
+    });
+    setVisibleUpiIds({});
   };
 
   const handleSaveUpiSettings = async () => {
@@ -720,18 +770,79 @@ export default function Settings() {
             </div>
           </form>
           <div className="border-t border-slate-100">
-            <div className="px-5 pt-6 sm:px-7"><h3 className="text-base font-extrabold text-slate-900">Accommodation Terms &amp; Policies</h3><p className="mt-1 text-sm leading-6 text-slate-500">Add policies to show in this hostel’s joining form.</p></div>
-            <form onSubmit={(event) => void handleSaveJoinPolicies(event)} className="space-y-5 p-5 pt-4 sm:p-7 sm:pt-5">
-              <div className="space-y-4">
-                {joinPolicyForm.map((policy, index) => <div key={index} className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2">
-                  <Field label="Policy title"><input maxLength={100} value={policy.title} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} className={fieldClassName} placeholder="e.g. Visitor hours" /></Field>
-                  <Field label="Description"><textarea maxLength={1000} rows={3} value={policy.description} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} className={fieldClassName} placeholder="Describe this hostel policy" /></Field>
-                  <div className="flex justify-end sm:col-span-2"><button type="button" onClick={() => setJoinPolicyForm(current => current.filter((_, itemIndex) => itemIndex !== index))} className="min-h-9 rounded-lg px-3 text-xs font-bold text-rose-600 hover:bg-rose-50">Remove policy</button></div>
-                </div>)}
-                <button type="button" onClick={() => setJoinPolicyForm(current => [...current, { title: '', description: '' }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><Plus size={15} />Add policy</button>
+            <div className="flex flex-col gap-3 px-5 pt-6 sm:flex-row sm:items-start sm:justify-between sm:px-7">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Accommodation Terms &amp; Policies</h3>
+                <p className="mt-1 text-sm leading-6 text-slate-500">Add policies to show in this hostel’s joining form.</p>
               </div>
-              <div className="flex justify-end border-t border-slate-100 pt-4"><button type="submit" disabled={isSaving || !hasJoinPolicyChanges} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={16} />{isSaving ? 'Saving…' : 'Save terms & policies'}</button></div>
-            </form>
+              {savedJoinPolicyForm.length > 0 && (
+                <span className="inline-flex w-fit shrink-0 items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">
+                  {savedJoinPolicyForm.length} {savedJoinPolicyForm.length === 1 ? 'policy' : 'policies'} saved
+                </span>
+              )}
+            </div>
+            {isPolicyEditing ? (
+              <form onSubmit={(event) => void handleSaveJoinPolicies(event)} className="space-y-5 p-5 pt-4 sm:p-7 sm:pt-5">
+                <div className="space-y-3">
+                  {joinPolicyForm.map((policy, index) => (
+                    <div key={index} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 shadow-[0_14px_34px_-34px_rgba(15,23,42,0.6)]">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <span className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.08em] text-slate-500">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-white text-[11px] font-black text-[#155dfc] tabular-nums ring-1 ring-inset ring-slate-200">{String(index + 1).padStart(2, '0')}</span>
+                          Policy {index + 1}
+                        </span>
+                        <button type="button" onClick={() => setJoinPolicyForm(current => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove policy ${index + 1}`} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50"><Trash2 size={14} /> Remove</button>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Policy title"><input maxLength={100} value={policy.title} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} className={fieldClassName} placeholder="e.g. Visitor hours" /></Field>
+                        <Field label="Description"><textarea maxLength={1000} rows={3} value={policy.description} onChange={event => setJoinPolicyForm(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} className={fieldClassName} placeholder="Describe this hostel policy" /></Field>
+                      </div>
+                    </div>
+                  ))}
+                  {joinPolicyForm.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-6 text-center">
+                      <p className="text-sm font-bold text-slate-700">No policies added yet</p>
+                      <p className="mt-1 text-sm text-slate-500">Add at least one policy to show terms in the joining form.</p>
+                    </div>
+                  )}
+                  <button type="button" onClick={() => setJoinPolicyForm(current => [...current, { title: '', description: '' }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50"><Plus size={15} />Add policy</button>
+                </div>
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-end">
+                  <button type="button" onClick={handleCancelJoinPolicyEdit} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-extrabold text-slate-700 transition hover:bg-slate-50"><X size={16} /> Cancel</button>
+                  <button type="submit" disabled={isSaving || !hasJoinPolicyChanges} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 transition hover:bg-[#104bc9] disabled:cursor-not-allowed disabled:opacity-50"><Save size={16} />{isSaving ? 'Saving…' : 'Save terms & policies'}</button>
+                </div>
+              </form>
+            ) : savedJoinPolicyForm.length > 0 ? (
+              <div className="p-5 pt-4 sm:p-7 sm:pt-5">
+                <ul className="space-y-3">
+                  {savedJoinPolicyForm.map((policy, index) => (
+                    <li key={`${policy.title}-${index}`} className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white py-4 pl-5 pr-4 shadow-[0_18px_40px_-36px_rgba(15,23,42,0.65)] transition hover:border-slate-300 hover:shadow-[0_22px_46px_-34px_rgba(15,23,42,0.5)] sm:py-5 sm:pl-6 sm:pr-5">
+                      <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-[#155dfc] to-indigo-400" />
+                      <div className="flex items-start gap-3 sm:gap-4">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#155dfc]/10 text-[11px] font-black tabular-nums text-[#155dfc]">{String(index + 1).padStart(2, '0')}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-extrabold text-slate-900 sm:text-[15px]">{policy.title}</p>
+                          <p className="mt-1.5 whitespace-pre-line text-sm leading-6 text-slate-500">{policy.description}</p>
+                        </div>
+                        <button type="button" onClick={() => setIsPolicyEditing(true)} aria-label={`Edit ${policy.title || `policy ${index + 1}`}`} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:border-[#155dfc]/40 hover:bg-[#155dfc]/5 hover:text-[#155dfc] sm:px-3"><Edit size={14} /><span className="hidden sm:inline">Edit</span></button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-4 flex justify-end">
+                  <button type="button" onClick={() => { setJoinPolicyForm(current => [...current, { title: '', description: '' }]); setIsPolicyEditing(true); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50"><Plus size={15} />Add policy</button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-5 pt-4 sm:p-7 sm:pt-5">
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-8 text-center">
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[#155dfc] ring-1 ring-inset ring-slate-200"><ShieldCheck size={20} strokeWidth={2.2} /></div>
+                  <p className="mt-3 text-sm font-extrabold text-slate-800">No terms or policies saved yet</p>
+                  <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-slate-500">Policies you add here appear in the joining form so residents know the house rules before they move in.</p>
+                  <button type="button" onClick={() => { setJoinPolicyForm([{ title: '', description: '' }]); setIsPolicyEditing(true); }} className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white shadow-lg shadow-[#155dfc]/20 transition hover:bg-[#104bc9]"><Plus size={15} /> Add your first policy</button>
+                </div>
+              </div>
+            )}
           </div>
         </motion.section>
       );
@@ -842,6 +953,11 @@ export default function Settings() {
                 </button>
               </div>
             </Field>
+            <div role="tablist" aria-label="Reminder UPI options" className="flex w-full gap-1 rounded-xl bg-slate-100 p-1 sm:w-fit">
+              <button type="button" role="tab" aria-selected={reminderTab === 'upi-links'} onClick={() => { setReminderTab('upi-links'); setIsQrMenuOpen(false); }} className={cn('inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold transition sm:flex-none', reminderTab === 'upi-links' ? 'bg-white text-[#155dfc] shadow-sm' : 'text-slate-500 hover:text-slate-800')}><Link2 size={16} /> UPI Links</button>
+              <button type="button" role="tab" aria-selected={reminderTab === 'qr'} onClick={() => { setReminderTab('qr'); setIsQrMenuOpen(false); }} className={cn('inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-extrabold transition sm:flex-none', reminderTab === 'qr' ? 'bg-white text-[#155dfc] shadow-sm' : 'text-slate-500 hover:text-slate-800')}><QrCode size={16} /> QR Code</button>
+            </div>
+            {reminderTab === 'upi-links' ? (
             <div className="space-y-5 rounded-2xl border border-slate-200 p-4 sm:p-5">
               <div className="flex items-center justify-between gap-4">
                 <div>
@@ -852,17 +968,28 @@ export default function Settings() {
               </div>
               {upiPaymentLinksEnabled && <div className="space-y-3 border-t border-slate-100 pt-4">
                 <p className="text-xs leading-5 text-slate-500">Only the primary account appears in each reminder, to avoid multiple links requesting the same balance. Other saved IDs remain available when you change the primary account.</p>
-                {upiAccounts.map((account, index) => <div key={index} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                  <Field label="UPI ID"><input value={account.upiId} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, upiId: event.target.value } : item))} placeholder="owner@okaxis" className={fieldClassName} autoCapitalize="none" autoCorrect="off" /></Field>
-                  <Field label="Display name" hint="Optional"><input value={account.displayName} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, displayName: event.target.value } : item))} placeholder="Google Pay" className={fieldClassName} /></Field>
-                  <div className="flex gap-2 sm:pb-1">
-                    <button type="button" onClick={() => setUpiAccounts(current => current.map((item, i) => ({ ...item, isPrimary: i === index })))} aria-pressed={account.isPrimary} className={cn('min-h-11 rounded-xl px-3 text-xs font-bold', account.isPrimary ? 'bg-blue-100 text-blue-700' : 'border border-slate-200 bg-white text-slate-600')}>{account.isPrimary ? 'Primary' : 'Set primary'}</button>
-                    <button type="button" aria-label="Delete UPI ID" onClick={() => setUpiAccounts(current => { const remaining = current.filter((_, i) => i !== index); if (account.isPrimary && remaining.length) remaining[0] = { ...remaining[0], isPrimary: true }; return remaining; })} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-500 hover:text-red-600"><Trash2 size={15} /></button>
-                  </div>
-                </div>)}
-                <button type="button" onClick={() => setUpiAccounts(current => [...current, { upiId: '', displayName: '', isPrimary: current.length === 0 }])} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"><Plus size={15} /> Add UPI ID</button>
+                {upiAccounts.map((account, index) => {
+                  const isUpiIdVisible = visibleUpiIds[index] === true;
+                  return (
+                    <div key={index} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                      <Field label="UPI ID">
+                        <div className="relative">
+                          <input type={isUpiIdVisible ? 'text' : 'password'} value={account.upiId} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, upiId: event.target.value } : item))} placeholder="owner@okaxis" className={cn(fieldClassName, 'pr-12')} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} />
+                          <button type="button" onClick={() => toggleUpiIdVisibility(index)} aria-label={isUpiIdVisible ? `Hide UPI ID ${index + 1}` : `Show UPI ID ${index + 1}`} aria-pressed={isUpiIdVisible} title={isUpiIdVisible ? 'Hide UPI ID' : 'Show UPI ID'} className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-600">{isUpiIdVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+                        </div>
+                      </Field>
+                      <Field label="Display name" hint="Optional"><input value={account.displayName} onChange={event => setUpiAccounts(current => current.map((item, i) => i === index ? { ...item, displayName: event.target.value } : item))} placeholder="Google Pay" className={fieldClassName} /></Field>
+                      <div className="flex gap-2 sm:pb-1">
+                        <button type="button" onClick={() => setUpiAccounts(current => current.map((item, i) => ({ ...item, isPrimary: i === index })))} aria-pressed={account.isPrimary} className={cn('min-h-11 rounded-xl px-3 text-xs font-bold', account.isPrimary ? 'bg-blue-100 text-blue-700' : 'border border-slate-200 bg-white text-slate-600')}>{account.isPrimary ? 'Primary' : 'Set primary'}</button>
+                        <button type="button" aria-label="Delete UPI ID" onClick={() => removeUpiAccount(index)} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-500 hover:text-red-600"><Trash2 size={15} /></button>
+                      </div>
+                    </div>
+                  );
+                })}
+                <button type="button" onClick={addUpiAccount} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700"><Plus size={15} /> Add UPI ID</button>
               </div>}
             </div>
+            ) : (
             <div className="space-y-5 rounded-2xl border border-slate-200 p-4 sm:p-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -874,9 +1001,14 @@ export default function Settings() {
               {hostelProfile?.upiQrImagePath ? (
                 <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center">
                   <img src={getUpiQrPublicUrl(hostelProfile.upiQrImagePath)} alt="Hostel UPI QR code" className="h-44 w-44 rounded-xl border border-slate-200 bg-white object-contain p-2" />
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => upiQrInputRef.current?.click()} disabled={isUploadingUpiQr} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"><Upload size={15} /> Replace QR</button>
-                    <button type="button" onClick={() => void handleRemoveUpiQr()} disabled={isUploadingUpiQr} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-rose-600 disabled:opacity-50"><Trash2 size={15} /> Remove</button>
+                  <div ref={qrMenuRef} className="relative">
+                    <button type="button" aria-haspopup="menu" aria-expanded={isQrMenuOpen} onClick={() => setIsQrMenuOpen(open => !open)} disabled={isUploadingUpiQr} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"><Settings2 size={15} /> Manage <ChevronDown size={15} className={cn('transition-transform', isQrMenuOpen && 'rotate-180')} /></button>
+                    {isQrMenuOpen && (
+                      <div role="menu" aria-label="Manage UPI QR" className="absolute left-0 top-full z-20 mt-2 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg sm:left-auto sm:right-0">
+                        <button type="button" role="menuitem" disabled={isUploadingUpiQr} onClick={() => { setIsQrMenuOpen(false); upiQrInputRef.current?.click(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Upload size={15} /> Replace QR</button>
+                        <button type="button" role="menuitem" disabled={isUploadingUpiQr} onClick={() => { setIsQrMenuOpen(false); void handleRemoveUpiQr(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"><Trash2 size={15} /> Remove</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -890,9 +1022,10 @@ export default function Settings() {
               <input ref={upiQrInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={event => void handleUpiQrFileChange(event)} />
               <p className="text-xs text-slate-500">PNG or JPG · Maximum 3 MB. The QR image is publicly readable so residents can open it without signing in; only your authenticated owner account can upload or remove it.</p>
               {isUploadingUpiQr && <p className="text-xs font-semibold text-blue-600">Updating QR image…</p>}
-              <div className="flex justify-end border-t border-slate-100 pt-4">
-                <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving || !hasUpiSettingsChanges} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
-              </div>
+            </div>
+            )}
+            <div className="flex justify-end border-t border-slate-100 pt-4">
+              <button type="button" onClick={() => void handleSaveUpiSettings()} disabled={isSaving || !hasUpiSettingsChanges} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#155dfc] px-4 py-2 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} /> Save UPI settings</button>
             </div>
           </div>
         </motion.section>

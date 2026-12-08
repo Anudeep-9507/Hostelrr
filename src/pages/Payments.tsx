@@ -1367,7 +1367,7 @@ export default function Payments() {
                         className="mt-0.5 h-4 w-4 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
                       />
                       <span>
-                        <span className="block text-sm font-bold text-gray-900">Apply one-time discount to current cycle</span>
+                        <span className="block text-sm font-bold text-gray-900">Give Discount</span>
                         <span className="mt-0.5 block text-xs leading-relaxed text-gray-600">Discount closes this cycle only. Next cycle keeps full rent.</span>
                       </span>
                     </label>

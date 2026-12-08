@@ -280,6 +280,11 @@ export default function AppLayout() {
     return { id: tabId, label: route.label, icon: route.icon };
   });
 
+  // The Personal group sits directly below Payments in the sidebar.
+  const paymentsNavIndex = navItems.findIndex((item) => item.id === 'payments');
+  const navItemsBeforePersonal = paymentsNavIndex >= 0 ? navItems.slice(0, paymentsNavIndex + 1) : navItems;
+  const navItemsAfterPersonal = paymentsNavIndex >= 0 ? navItems.slice(paymentsNavIndex + 1) : [];
+
   type SearchRoomResult = {
     floorName: string;
     number: string;
@@ -354,6 +359,62 @@ export default function AppLayout() {
     navigate(ROUTES.rooms.path);
   };
 
+  const renderNavItem = (item: (typeof navItems)[number]) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    const badgeCount = item.id === 'dashboard'
+      ? joinRequests.length
+      : item.id === 'payments'
+        ? dueTodayCount
+        : item.id === 'residents'
+          ? vacatingSoonCount
+          : 0;
+
+    return (
+      <button
+        key={item.id}
+        onClick={() => {
+          if (subscriptionReadOnly && TAB_TO_ROUTE[item.id] !== ROUTES.subscription.path) {
+            promptSubscriptionRenewal();
+          } else {
+            navigate(TAB_TO_ROUTE[item.id] || ROUTES.dashboard.path);
+          }
+          setIsMobileMenuOpen(false);
+        }}
+        title={isSidebarCollapsed ? item.label : undefined}
+        className={cn(
+          "w-full flex items-center px-3.5 py-2.5 rounded-xl text-sm transition-all duration-150 relative group",
+          isSidebarCollapsed ? "md:justify-center justify-between" : "justify-between",
+          isActive
+            ? "bg-gradient-to-r from-blue-50/90 to-indigo-50/30 text-blue-700 font-bold border border-blue-100/80 shadow-[0_1px_3px_rgba(21,93,252,0.08)]"
+            : "text-slate-600 font-medium hover:bg-slate-100/70 hover:text-slate-950 border border-transparent"
+        )}
+      >
+        {isActive && (
+          <span className="absolute left-0 top-2 bottom-2 w-1 bg-blue-600 rounded-r-full shadow-[0_0_8px_rgba(37,99,235,0.4)]" />
+        )}
+        <div className={cn("flex items-center gap-3", isSidebarCollapsed && "md:justify-center")}>
+          <Icon className={cn(
+            "w-5 h-5 shrink-0 transition-all duration-150",
+            isActive ? "text-blue-600 stroke-[2.25]" : "text-slate-400 group-hover:text-slate-600 group-hover:scale-105"
+          )} />
+          <span className={cn(isSidebarCollapsed ? "md:hidden" : "block", isActive ? "text-blue-900 font-bold tracking-tight" : "text-slate-700 font-medium")}>{item.label}</span>
+        </div>
+        {badgeCount > 0 && (
+          <span className={cn(
+            "flex items-center justify-center text-[10px] font-bold h-5 w-5 rounded-full shrink-0 transition-all",
+            isActive
+              ? "bg-blue-600 text-white shadow-xs ring-2 ring-blue-100"
+              : "bg-slate-200 text-slate-700",
+            isSidebarCollapsed && "md:absolute md:top-2 md:right-2 md:h-4 md:w-4 md:text-[9px]"
+          )}>
+            {badgeCount}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
     <div className="h-dvh bg-[#f1f8fa] flex font-sans overflow-hidden">
 
@@ -408,61 +469,7 @@ export default function AppLayout() {
          </div>
 
          <nav className="flex-1 px-4 space-y-1 mt-4">
-           {navItems.map((item) => {
-             const Icon = item.icon;
-             const isActive = activeTab === item.id;
-             const badgeCount = item.id === 'dashboard'
-               ? joinRequests.length
-               : item.id === 'payments'
-                 ? dueTodayCount
-                 : item.id === 'residents'
-                   ? vacatingSoonCount
-                   : 0;
-
-             return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    if (subscriptionReadOnly && TAB_TO_ROUTE[item.id] !== ROUTES.subscription.path) {
-                      promptSubscriptionRenewal();
-                    } else {
-                      navigate(TAB_TO_ROUTE[item.id] || ROUTES.dashboard.path);
-                    }
-                    setIsMobileMenuOpen(false);
-                  }}
-                  title={isSidebarCollapsed ? item.label : undefined}
-                  className={cn(
-                    "w-full flex items-center px-3.5 py-2.5 rounded-xl text-sm transition-all duration-150 relative group",
-                    isSidebarCollapsed ? "md:justify-center justify-between" : "justify-between",
-                    isActive
-                      ? "bg-gradient-to-r from-blue-50/90 to-indigo-50/30 text-blue-700 font-bold border border-blue-100/80 shadow-[0_1px_3px_rgba(21,93,252,0.08)]"
-                      : "text-slate-600 font-medium hover:bg-slate-100/70 hover:text-slate-950 border border-transparent"
-                  )}
-                >
-                  {isActive && (
-                    <span className="absolute left-0 top-2 bottom-2 w-1 bg-blue-600 rounded-r-full shadow-[0_0_8px_rgba(37,99,235,0.4)]" />
-                  )}
-                  <div className={cn("flex items-center gap-3", isSidebarCollapsed && "md:justify-center")}>
-                    <Icon className={cn(
-                      "w-5 h-5 shrink-0 transition-all duration-150",
-                      isActive ? "text-blue-600 stroke-[2.25]" : "text-slate-400 group-hover:text-slate-600 group-hover:scale-105"
-                    )} />
-                    <span className={cn(isSidebarCollapsed ? "md:hidden" : "block", isActive ? "text-blue-900 font-bold tracking-tight" : "text-slate-700 font-medium")}>{item.label}</span>
-                  </div>
-                 {badgeCount > 0 && (
-                   <span className={cn(
-                     "flex items-center justify-center text-[10px] font-bold h-5 w-5 rounded-full shrink-0 transition-all",
-                     isActive
-                       ? "bg-blue-600 text-white shadow-xs ring-2 ring-blue-100"
-                       : "bg-slate-200 text-slate-700",
-                     isSidebarCollapsed && "md:absolute md:top-2 md:right-2 md:h-4 md:w-4 md:text-[9px]"
-                   )}>
-                     {badgeCount}
-                   </span>
-                 )}
-               </button>
-             )
-           })}
+            {navItemsBeforePersonal.map(renderNavItem)}
            <div className="pt-1">
              <button type="button" onClick={() => setIsPersonalOpen(value => !value)} title={isSidebarCollapsed ? 'Personal' : undefined} className={cn("w-full flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-sm font-medium", activeTab === 'personal' ? "border-blue-100 bg-blue-50/70 text-blue-800" : "border-transparent text-slate-600 hover:bg-slate-100/70", isSidebarCollapsed && "md:justify-center")}>
                <span className="flex items-center gap-3"><UserRound className="h-5 w-5 text-slate-400"/><span className={cn(isSidebarCollapsed ? "md:hidden" : "")}>Personal</span></span>
@@ -475,6 +482,7 @@ export default function AppLayout() {
                })}
              </div>}
            </div>
+            {navItemsAfterPersonal.map(renderNavItem)}
 
 {/* Help button — mobile sidebar only */}
           <button
