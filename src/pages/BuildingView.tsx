@@ -402,7 +402,8 @@ export default function BuildingView() {
 
   const { execute: executeVacateResident, isLoading: isVacatingResident } = useAsyncAction(async () => {
     if (residentToVacate) {
-      await vacateResident(residentToVacate.id);
+      const succeeded = await vacateResident(residentToVacate.id);
+      if (!succeeded) return;
       setResidentToVacate(null);
     }
   });

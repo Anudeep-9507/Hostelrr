@@ -33,9 +33,10 @@ export function getResidentPaymentStateForDate(
   cycles: Array<{ status: string; due_date: string; paid_amount: number; discount_amount?: number; total_amount: number }>,
   today: string,
 ): { paymentStatus: Resident['paymentStatus']; dueAmount: number; pendingDueToday: boolean; nextDueDate?: string } {
+  // Amounts and dates are the source of truth. A stale status value must not
+  // hide an outstanding balance from the owner or prevent a correct badge.
   const openCycles = cycles.filter(cycle =>
-    ['pending', 'partial', 'late', 'overdue'].includes(cycle.status) &&
-    Number(cycle.paid_amount) + Number(cycle.discount_amount || 0) < Number(cycle.total_amount)
+    Number(cycle.total_amount) - Number(cycle.paid_amount) - Number(cycle.discount_amount || 0) > 0
   );
   const dueCycles = openCycles.filter(cycle => String(cycle.due_date).slice(0, 10) <= today);
   const lateCycles = dueCycles.filter(cycle => String(cycle.due_date).slice(0, 10) < today);
@@ -51,10 +52,8 @@ export function getResidentPaymentStateForDate(
   return {
     paymentStatus,
     dueAmount: dueCycles.reduce((sum, cycle) => sum + Math.max(0, Number(cycle.total_amount) - Number(cycle.paid_amount) - Number(cycle.discount_amount || 0)), 0),
-    pendingDueToday: openCycles.some(cycle =>
-      cycle.status === 'pending' && String(cycle.due_date).slice(0, 10) === today
-    ),
-    nextDueDate: openCycles
+    pendingDueToday: dueTodayCycles.some(cycle => Number(cycle.paid_amount) <= 0),
+    nextDueDate: [...openCycles]
       .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))[0]?.due_date,
   };
 }
@@ -85,6 +84,38 @@ export function addMonthsToDateOnly(dateString: string, months = 1): string {
   const targetDay = Math.min(day, lastDay);
 
   return `${targetMonth.getUTCFullYear()}-${String(targetMonth.getUTCMonth() + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+}
+
+// Joining-based cycles use the resident's original join-date day as a stable
+// anchor. Month-end clamping is temporary: Jan 31 -> Feb 28 -> Mar 31.
+export function getJoiningBasedCycleStartForMonth(monthReferenceDate: string, originalJoinDate: string): string {
+  const monthMatch = monthReferenceDate.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  const anchorMatch = originalJoinDate.match(/^\d{4}-\d{2}-(\d{2})$/);
+  if (!monthMatch || !anchorMatch) return monthReferenceDate;
+
+  const year = Number(monthMatch[1]);
+  const monthIndex = Number(monthMatch[2]) - 1;
+  const anchorDay = Number(anchorMatch[1]);
+  if (monthIndex < 0 || monthIndex > 11 || anchorDay < 1 || anchorDay > 31) return monthReferenceDate;
+
+  const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  const day = Math.min(anchorDay, lastDay);
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function getNextJoiningBasedCycleStart(lastCycleStart: string, originalJoinDate: string): string {
+  const match = lastCycleStart.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  if (!match) return lastCycleStart;
+  const nextMonth = new Date(Date.UTC(Number(match[1]), Number(match[2]), 1));
+  const monthReferenceDate = `${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  return getJoiningBasedCycleStartForMonth(monthReferenceDate, originalJoinDate);
+}
+
+export function getInitialJoiningBasedCycleStart(joinDate: string, today: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(joinDate) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return joinDate;
+  return joinDate.slice(0, 7) < today.slice(0, 7)
+    ? getJoiningBasedCycleStartForMonth(today, joinDate)
+    : joinDate;
 }
 
 export function addDaysToDateOnly(dateString: string, days: number): string {

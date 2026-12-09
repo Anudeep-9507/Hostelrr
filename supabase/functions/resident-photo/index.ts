@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { validateImage } from './photo-validation.ts';
 import { finalizeOrCleanup, promoteValidatedObject } from './staged-upload.ts';
 import { createR2Client } from '../_shared/r2.ts';
+import { enforceJoinSubmissionRateLimit } from './join-rate-limit.ts';
 
 // Match existing production bucket ceiling; frontend may enforce a smaller UX limit.
 const MAX_RESIDENT_SIZE = 3 * 1024 * 1024;
@@ -317,7 +318,7 @@ Deno.serve(async (req: Request) => {
       if (hostelError) throw hostelError;
       if (!hostel) return response({ error: 'Hostel not found' }, 404);
       // Supabase's public endpoint is served through Cloudflare, which supplies
-      // CF-Connecting-IP to the origin for rate limiting.
+      // CF-Connecting-IP to the origin; persist only a hash on the upload intent.
       const ip = req.headers.get('CF-Connecting-IP')?.trim();
       if (!ip || ip.length > 128 || ip.includes(',')) return response({ error: 'Trusted client IP unavailable; photo upload is temporarily unavailable.' }, 503);
       const ipHash = await sha256(ip);
@@ -360,6 +361,18 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'join-submit') {
+      const uploadId = String(body.uploadId || '');
+      // Photo submissions were counted when their Turnstile-gated upload intent
+      // was created. Apply the same quota here for every no-photo submit attempt.
+      if (!uploadId) {
+        const rateLimit = await enforceJoinSubmissionRateLimit(
+          req.headers.get('CF-Connecting-IP'),
+          sha256,
+          (ipHash) => admin.rpc('consume_join_photo_rate_limit', { p_ip_hash: ipHash }),
+        );
+        if (!rateLimit.allowed) return response({ error: rateLimit.message }, rateLimit.status);
+      }
+
       const request = body.request || {};
       const applicantName = String(request.name || '').trim();
       const applicantPhone = String(request.phone || '').replace(/\D/g, '');
@@ -383,7 +396,6 @@ Deno.serve(async (req: Request) => {
         return response({ error: 'Stay duration must be a whole number from 1 to 36500 days.' }, 400);
       }
       if (additionalQuestion.length > 1000) return response({ error: 'Your question must be 1000 characters or fewer.' }, 400);
-      const uploadId = String(body.uploadId || '');
       if (uploadId && !UUID.test(uploadId)) return response({ error: 'Invalid upload intent' }, 400);
       const { data: intent, error: intentError } = uploadId ? await admin.from('join_photo_upload_intents').select('*').eq('id', uploadId).maybeSingle() : { data: null, error: null };
       if (intentError) throw intentError;

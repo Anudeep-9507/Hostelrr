@@ -22,6 +22,8 @@ export default function AddResidentModal({
   const [joiningDate, setJoiningDate] = React.useState<string>(getTodayIST());
   const [stayDurationDays, setStayDurationDays] = React.useState<string>('');
   const [isApprovingJoinRequest, setIsApprovingJoinRequest] = React.useState(false);
+  const [isAddingResident, setIsAddingResident] = React.useState(false);
+  const isSubmitting = isApprovingJoinRequest || isAddingResident;
 
   // States for smart filtering
   const [selectedSharingType, setSelectedSharingType] = React.useState<string>('');
@@ -197,6 +199,7 @@ export default function AddResidentModal({
 
   const handleAddSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const formData = new FormData(e.currentTarget);
     const isReservedOnly = formData.get('reserved') === 'yes';
     const selectedBed = availableBeds.find(bed => bed.id === selectedBedId);
@@ -286,7 +289,15 @@ export default function AddResidentModal({
       }
       setIsApprovingJoinRequest(false);
     } else {
-      addResident(residentData, isReservedOnly);
+      setIsAddingResident(true);
+      let added = false;
+      try {
+        added = await addResident(residentData, isReservedOnly);
+      } finally {
+        setIsAddingResident(false);
+      }
+
+      if (!added) return;
 
       if (isReAdd) {
         import('sonner').then(({ toast }) => {
@@ -323,7 +334,7 @@ export default function AddResidentModal({
     <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto sm:items-center sm:p-4">
       <div
         className="absolute inset-0 bg-gray-900/40 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={() => { if (!isSubmitting) onClose(); }}
       ></div>
 
       <div className="relative z-10 flex max-h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:my-4 sm:max-h-[calc(100dvh-2rem)] sm:rounded-3xl">
@@ -335,8 +346,9 @@ export default function AddResidentModal({
             <p className="text-xs text-gray-500 mt-1"><span className="text-red-500">*</span> indicates a mandatory field</p>
           </div>
           <button
-            onClick={onClose}
-            className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors self-start"
+            onClick={() => { if (!isSubmitting) onClose(); }}
+            disabled={isSubmitting}
+            className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors self-start disabled:opacity-50"
             type="button"
           >
             <X className="w-5 h-5" />
@@ -786,10 +798,10 @@ export default function AddResidentModal({
           <div className="p-6 pt-4 border-t border-gray-100 shrink-0 bg-white">
             <button
               type="submit"
-              disabled={!selectedBedId || isApprovingJoinRequest}
+              disabled={!selectedBedId || isSubmitting}
               className="w-full bg-[#1D4ED8] hover:bg-[#1e40af] disabled:bg-gray-300 disabled:cursor-not-allowed text-white py-3.5 rounded-xl text-base font-semibold shadow-sm transition-colors"
             >
-              {isApprovingJoinRequest ? 'Approving…' : isReAdd ? 'Confirm Re-add' : isJoinRequest ? 'Confirm Add' : 'Add Resident'}
+              {isApprovingJoinRequest ? 'Approving…' : isAddingResident ? (isReAdd ? 'Re-adding…' : 'Adding…') : isReAdd ? 'Confirm Re-add' : isJoinRequest ? 'Confirm Add' : 'Add Resident'}
             </button>
           </div>
         </form>

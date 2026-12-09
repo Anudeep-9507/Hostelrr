@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDaysToDateOnly, addMonthsToDateOnly, formatDate, formatTimeIST, getResidentPaymentStateForDate, getTodayIST, getWhatsAppUrl, isResidentReserved, isValidPartialPaymentAmount } from '../src/lib/utils';
+import { addDaysToDateOnly, addMonthsToDateOnly, formatDate, formatTimeIST, getInitialJoiningBasedCycleStart, getJoiningBasedCycleStartForMonth, getNextJoiningBasedCycleStart, getResidentPaymentStateForDate, getTodayIST, getWhatsAppUrl, isResidentReserved, isValidPartialPaymentAmount } from '../src/lib/utils';
 import { buildRentReminderMessage } from '../src/lib/reminderTemplate';
 
 test('getTodayIST derives the calendar date from the IST boundary', () => {
@@ -19,6 +19,47 @@ test('date-only month arithmetic permanently clamps month-end dates', () => {
 test('date-only day arithmetic crosses month and year boundaries', () => {
   assert.equal(addDaysToDateOnly('2024-12-31', 1), '2025-01-01');
   assert.equal(addDaysToDateOnly('2025-03-01', -1), '2025-02-28');
+});
+
+test('joining-based billing restores the original anchor after short months', () => {
+  const starts = ['2027-01-31'];
+  for (let i = 0; i < 3; i++) {
+    starts.push(getNextJoiningBasedCycleStart(starts[i], '2027-01-31'));
+  }
+  assert.deepEqual(starts, ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+  assert.deepEqual(starts.slice(1).map(start => addDaysToDateOnly(start, -1)), [
+    '2027-02-27', '2027-03-30', '2027-04-29',
+  ]);
+  assert.equal(getNextJoiningBasedCycleStart('2028-02-29', '2028-01-31'), '2028-03-31');
+  assert.equal(getNextJoiningBasedCycleStart('2027-02-28', '2027-01-30'), '2027-03-30');
+  assert.equal(getNextJoiningBasedCycleStart('2027-02-28', '2027-01-29'), '2027-03-29');
+  assert.equal(getNextJoiningBasedCycleStart('2024-02-29', '2024-02-29'), '2024-03-29');
+  assert.equal(getNextJoiningBasedCycleStart('2026-12-31', '2026-01-31'), '2027-01-31');
+});
+
+test('joining-based first operational cycle preserves the original anchor for historical onboarding', () => {
+  assert.equal(getInitialJoiningBasedCycleStart('2024-01-31', '2027-02-10'), '2027-02-28');
+  assert.equal(getInitialJoiningBasedCycleStart('2024-01-31', '2027-03-10'), '2027-03-31');
+  assert.equal(getInitialJoiningBasedCycleStart('2027-02-05', '2027-02-10'), '2027-02-05');
+  assert.equal(getInitialJoiningBasedCycleStart('2027-03-31', '2027-02-10'), '2027-03-31');
+  assert.equal(getJoiningBasedCycleStartForMonth('2027-04-01', '2027-01-31'), '2027-04-30');
+});
+
+test('joining-based recurrence clamps all anchor days correctly across every month', () => {
+  for (let year = 2024; year <= 2028; year++) {
+    for (let month = 1; month <= 12; month++) {
+      for (let anchorDay = 1; anchorDay <= 31; anchorDay++) {
+        const originalJoinDate = `${year}-01-${String(anchorDay).padStart(2, '0')}`;
+        const monthReferenceDate = `${year}-${String(month).padStart(2, '0')}-01`;
+        const currentStart = getJoiningBasedCycleStartForMonth(monthReferenceDate, originalJoinDate);
+        const actualNext = getNextJoiningBasedCycleStart(currentStart, originalJoinDate);
+        const nextMonth = new Date(Date.UTC(year, month, 1));
+        const lastDay = new Date(Date.UTC(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth() + 1, 0)).getUTCDate();
+        const expectedNext = `${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(anchorDay, lastDay)).padStart(2, '0')}`;
+        assert.equal(actualNext, expectedNext, `anchor ${anchorDay}, month ${year}-${month}`);
+      }
+    }
+  }
 });
 
 test('joining-date rent badge stays clear before due date and becomes pending then late', () => {
@@ -74,6 +115,34 @@ test('one-cycle discount clears only discounted balance and leaves next cycle at
     dueAmount: 0,
     pendingDueToday: false,
     nextDueDate: '2027-01-04',
+  });
+});
+
+test('payment badges derive from balance and due date even if stored status is stale', () => {
+  const stalePaidButOwing = { status: 'paid', due_date: '2026-12-07', paid_amount: 2000, discount_amount: 0, total_amount: 7000 };
+  assert.deepEqual(getResidentPaymentStateForDate([stalePaidButOwing], '2026-12-08'), {
+    paymentStatus: 'late',
+    dueAmount: 5000,
+    pendingDueToday: false,
+    nextDueDate: '2026-12-07',
+  });
+
+  const stalePendingButCleared = { status: 'pending', due_date: '2026-12-08', paid_amount: 6500, discount_amount: 500, total_amount: 7000 };
+  assert.deepEqual(getResidentPaymentStateForDate([stalePendingButCleared], '2026-12-08'), {
+    paymentStatus: 'paid',
+    dueAmount: 0,
+    pendingDueToday: false,
+    nextDueDate: undefined,
+  });
+});
+
+test('partial discounts reduce the outstanding amount without falsely marking rent paid', () => {
+  const cycle = { status: 'pending', due_date: '2026-12-08', paid_amount: 2000, discount_amount: 1000, total_amount: 7000 };
+  assert.deepEqual(getResidentPaymentStateForDate([cycle], '2026-12-08'), {
+    paymentStatus: 'partially_paid',
+    dueAmount: 4000,
+    pendingDueToday: false,
+    nextDueDate: '2026-12-08',
   });
 });
 

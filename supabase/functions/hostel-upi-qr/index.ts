@@ -40,8 +40,34 @@ Deno.serve(async (req: Request) => {
     if (origin && !allowedOrigins.includes(origin)) return json({ error: 'Origin not allowed' }, 403, headers);
     const url = env('SUPABASE_URL'), anonKey = env('SUPABASE_ANON_KEY'), serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
     const bearer = req.headers.get('Authorization') || '';
+    if (!url || !anonKey || !serviceKey) return json({ error: 'Function is not configured' }, 500, headers);
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const action = req.headers.get('x-action') || (await req.clone().json().catch(() => ({}))).action || 'upload';
+    if (action === 'cleanup') {
+      const tokenValue = bearer.startsWith('Bearer ') ? bearer.slice(7) : '';
+      const { data: authorized, error: authError } = await admin.rpc('authorize_r2_photo_cleanup', { p_token: tokenValue });
+      if (authError || authorized !== true) return json({ error: 'Unauthorized' }, 401, headers);
+      const r2 = createR2Client(BUCKET, 'UPI_R2');
+      const { data: rows, error } = await admin.rpc('claim_upi_qr_delete_queue', { p_limit: 100 });
+      if (error) throw error;
+      let deleted = 0, failed = 0;
+      for (const row of rows || []) {
+        try {
+          await r2.delete(row.object_key);
+          const result = await admin.rpc('finish_upi_qr_delete', { p_queue_id: row.id, p_claim_token: row.claim_token, p_deleted: true, p_error: null });
+          if (result.error || !result.data) throw result.error || new Error('Delete claim expired before completion');
+          deleted++;
+        } catch (deleteError) {
+          const message = deleteError instanceof Error ? deleteError.message : 'R2 deletion failed';
+          await admin.rpc('finish_upi_qr_delete', { p_queue_id: row.id, p_claim_token: row.claim_token, p_deleted: false, p_error: message });
+          failed++;
+          console.error('UPI QR cleanup failed', { queueId: row.id, error: message });
+        }
+      }
+      return json({ ok: true, claimed: rows?.length || 0, deleted, failed }, 200, headers);
+    }
     const accessToken = bearer.startsWith('Bearer ') ? bearer.slice(7) : '';
-    if (!url || !anonKey || !serviceKey || !accessToken) return json({ error: 'Unauthorized' }, 401, headers);
+    if (!accessToken) return json({ error: 'Unauthorized' }, 401, headers);
 
     const authenticated = createClient(url, anonKey, {
       global: { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -52,7 +78,6 @@ Deno.serve(async (req: Request) => {
 
     const hostelId = req.headers.get('x-hostel-id') || '';
     if (!UUID.test(hostelId)) return json({ error: 'Invalid hostel' }, 400, headers);
-    const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
     const { data: hostel, error: hostelError } = await admin.from('hostels').select('id,upi_qr_image_path,upi_qr_enabled')
       .eq('id', hostelId).eq('user_id', authData.user.id).maybeSingle();
     if (hostelError) throw hostelError;
@@ -61,7 +86,6 @@ Deno.serve(async (req: Request) => {
     // UPI QR uses a dedicated bucket-scoped token. Keep resident-photo and
     // expense-receipt on the existing R2_* credentials.
     const r2 = createR2Client(BUCKET, 'UPI_R2');
-    const action = req.headers.get('x-action') || 'upload';
     if (action === 'upload') {
       const contentType = (req.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
       if (!Object.hasOwn(UPI_QR_TYPES, contentType)) return json({ error: 'Upload a PNG or JPEG image' }, 400, headers);
@@ -82,7 +106,16 @@ Deno.serve(async (req: Request) => {
         await r2.delete(newKey).catch((cleanupError) => console.error('New QR cleanup failed', cleanupError));
         throw updateError;
       }
-      // Keep previous versioned keys so already-sent WhatsApp reminders retain their original QR image.
+      // Keep the previous immutable URL available for 60 days for sent WhatsApp reminders.
+      if (hostel.upi_qr_image_path && isUpiQrKey(hostel.upi_qr_image_path, hostel.id)) {
+        const { error: queueError } = await admin.rpc('enqueue_replaced_upi_qr', { p_object_key: hostel.upi_qr_image_path });
+        if (queueError) {
+          const { error: rollbackError } = await admin.from('hostels').update({ upi_qr_image_path: hostel.upi_qr_image_path }).eq('id', hostel.id).eq('user_id', authData.user.id);
+          await r2.delete(newKey).catch(() => undefined);
+          if (rollbackError) console.error('UPI QR replacement rollback failed', rollbackError);
+          throw queueError;
+        }
+      }
       return json({ ok: true, path: newKey, url: publicUrl(newKey) }, 200, headers);
     }
     if (action === 'delete') {

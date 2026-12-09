@@ -45,13 +45,14 @@ test('combined cycle reference is stable and changes when cycle set or balance c
   assert.match(ref, /^HR[A-F0-9]{32}$/);
 });
 
-test('outstanding amount excludes future and fully paid cycles and uses partial balances', () => {
+test('outstanding amount excludes future and settled cycles and applies partial discounts', () => {
   const due = getOutstandingDueCycles([
-    { id: 'partial', cycleStart: '2026-11-01', dueDate: '2026-11-01', totalAmount: 7000, paidAmount: 2000, status: 'partial' },
-    { id: 'paid', cycleStart: '2026-10-01', dueDate: '2026-10-01', totalAmount: 7000, paidAmount: 7000, status: 'paid' },
+    { id: 'partial', cycleStart: '2026-11-01', dueDate: '2026-11-01', totalAmount: 7000, paidAmount: 2000, discountAmount: 1000, status: 'partial' },
+    { id: 'paid', cycleStart: '2026-10-01', dueDate: '2026-10-01', totalAmount: 7000, paidAmount: 6500, discountAmount: 500, status: 'paid' },
+    { id: 'stale-paid', cycleStart: '2026-09-01', dueDate: '2026-09-01', totalAmount: 7000, paidAmount: 2000, discountAmount: 0, status: 'paid' },
     { id: 'future', cycleStart: '2026-12-02', dueDate: '2026-12-02', totalAmount: 7000, paidAmount: 0, status: 'pending' },
   ], '2026-12-01');
-  assert.deepEqual(due.map(cycle => [cycle.id, cycle.outstanding]), [['partial', 5000]]);
+  assert.deepEqual(due.map(cycle => [cycle.id, cycle.outstanding]), [['partial', 4000], ['stale-paid', 5000]]);
 });
 
 test('server link endpoint derives payee and balance from owner and cycle records', () => {
@@ -59,6 +60,8 @@ test('server link endpoint derives payee and balance from owner and cycle record
   assert.match(source, /\.eq\('user_id', user\.id\)/);
   assert.match(source, /\.eq\('resident_id', resident\.id\)/);
   assert.match(source, /\.lte\('due_date', today\)/);
+  assert.match(source, /discount_amount/);
+  assert.doesNotMatch(source, /\.in\('status', \['pending', 'partial', 'late', 'overdue'\]\)/);
   assert.doesNotMatch(source, /amount\?: unknown|upiId\?: unknown/);
   assert.match(source, /tr: await createRentCycleReference/);
 });

@@ -16,6 +16,7 @@ export type DueRentCycle = {
   dueDate: string;
   totalAmount: number;
   paidAmount: number;
+  discountAmount?: number;
   status: string;
 };
 
@@ -23,11 +24,10 @@ export function getOutstandingDueCycles(cycles: DueRentCycle[], today: string) {
   return cycles.map(cycle => ({
     id: cycle.id,
     cycleStart: cycle.cycleStart.slice(0, 10),
-    outstanding: Math.max(0, Number(cycle.totalAmount) - Number(cycle.paidAmount)),
+    outstanding: Math.max(0, Number(cycle.totalAmount) - Number(cycle.paidAmount) - Number(cycle.discountAmount || 0)),
     dueDate: cycle.dueDate.slice(0, 10),
     status: cycle.status,
   })).filter(cycle =>
-    ['pending', 'partial', 'late', 'overdue'].includes(cycle.status) &&
     cycle.dueDate <= today && Number.isSafeInteger(cycle.outstanding) && cycle.outstanding > 0
   );
 }

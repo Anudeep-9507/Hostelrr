@@ -70,11 +70,10 @@ Deno.serve(async request => {
 
   const today = todayInIndia();
   const { data: cycles, error: cyclesError } = await service.from('payment_cycles')
-    .select('id,cycle_start,due_date,total_amount,paid_amount,status')
+    .select('id,cycle_start,due_date,total_amount,paid_amount,discount_amount,status')
     .eq('hostel_id', hostel.id)
     .eq('resident_id', resident.id)
-    .lte('due_date', today)
-    .in('status', ['pending', 'partial', 'late', 'overdue']);
+    .lte('due_date', today);
   if (cyclesError) return json({ error: 'Could not calculate outstanding rent.' }, 500);
   const outstandingCycles = getOutstandingDueCycles((cycles || []).map((cycle: any) => ({
     id: cycle.id,
@@ -82,6 +81,7 @@ Deno.serve(async request => {
     dueDate: String(cycle.due_date).slice(0, 10),
     totalAmount: Number(cycle.total_amount),
     paidAmount: Number(cycle.paid_amount),
+    discountAmount: Number(cycle.discount_amount || 0),
     status: String(cycle.status),
   })), today);
   const amount = outstandingCycles.reduce((total: number, cycle: any) => total + cycle.outstanding, 0);

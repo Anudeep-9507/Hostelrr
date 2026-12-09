@@ -1,4 +1,4 @@
-[functions.resident-photo]
+﻿[functions.resident-photo]
 # Public join-photo intents and function-level JWT validation share one endpoint.
 # Owner actions validate the bearer token internally; public join actions are
 # constrained by one-time upload intents, rate limits, and database checks.
@@ -10,7 +10,8 @@ verify_jwt = false
 
 # Owner-only QR upload endpoint; gateway JWT verification remains enabled.
 [functions.hostel-upi-qr]
-verify_jwt = true
+# The function verifies owner JWTs internally; scheduled cleanup uses its Vault token.
+verify_jwt = false
 
 [functions.push-devices]
 # New publishable API keys are not JWTs; the function verifies the user access

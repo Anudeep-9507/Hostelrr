@@ -179,7 +179,8 @@ export default function Residents() {
   };
 
   const { execute: executeVacate, isLoading: isVacating } = useAsyncAction(async (id: string) => {
-    await vacateResident(id);
+    const succeeded = await vacateResident(id);
+    if (!succeeded) return;
     setResidentToVacate(null);
     setSelectedResident(null);
   });
@@ -197,7 +198,8 @@ export default function Residents() {
   });
 
   const { execute: executeConfirmMoveIn, isLoading: isConfirmingMoveIn } = useAsyncAction(async (id: string, date: string) => {
-    await confirmMoveIn(id, date);
+    const succeeded = await confirmMoveIn(id, date);
+    if (!succeeded) return;
     setResidentToConfirmMoveIn(null);
     setSelectedResident(null);
   });

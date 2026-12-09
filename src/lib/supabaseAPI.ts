@@ -4,7 +4,7 @@ import { isNativeApplication } from './appUrls';
 import { mapSubscriptionExpiryReminder } from './subscriptionReminder';
 import { getBedCapacityLimit } from './bedCapacity';
 import { Floor, Room, Bed, Resident, JoinRequest } from '../data/mock';
-import { addDaysToDateOnly, addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, formatDate, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
+import { addDaysToDateOnly, addMonthsToDateOnly, compareBedLabels, compareRoomNumbers, formatBedLabel, formatDate, getInitialJoiningBasedCycleStart, getNextJoiningBasedCycleStart, getResidentPaymentStateForDate, getTodayIST, getTransactionSortTimestamp, normalizeBedLabel, normalizeBedLayoutPositions } from './utils';
 
 const IST_TIME_ZONE = 'Asia/Kolkata';
 const IST_OFFSET_LABEL = '+05:30';
@@ -534,10 +534,16 @@ export async function fetchHostelData(userId: string) {
             // Find the most recent cycle start to project the next one
             const sortedAll = (resCycles || []).sort((a: any, b: any) => new Date(b.cycle_start).getTime() - new Date(a.cycle_start).getTime());
             if (sortedAll.length > 0 && sortedAll[0].cycle_start) {
-              return addMonthsToDateOnly(sortedAll[0].cycle_start);
+              return hostel.rent_cycle_type === 'joining_based'
+                ? getNextJoiningBasedCycleStart(sortedAll[0].cycle_start, r.join_date)
+                : addMonthsToDateOnly(sortedAll[0].cycle_start);
             }
-            // Fallback to join date or today
-            return r.join_date || getTodayIST();
+            // Historical joining-based onboarding starts in the current IST
+            // month on the original join-day anchor, not the old join date.
+            const today = getTodayIST();
+            return hostel.rent_cycle_type === 'joining_based'
+              ? getInitialJoiningBasedCycleStart(r.join_date || today, today)
+              : r.join_date || today;
           })(),
       photoPath: r.photo_path || undefined,
       emergencyPhone: r.emergency_contact || '',
@@ -618,7 +624,9 @@ export async function fetchHostelData(userId: string) {
       .filter((p: any) => p.resident_id === r.id)
       .map((p: any) => {
         const cycle = (cyclesData || []).find((c: any) => c.id === p.cycle_id);
-        const isPartial = cycle && (p.amount < cycle.total_amount);
+        const isPartial = cycle && (
+          Number(cycle.paid_amount) + Number(cycle.discount_amount || 0) < Number(cycle.total_amount)
+        );
         return {
           id: p.id,
           date: p.paid_on || p.created_at,
@@ -1066,22 +1074,36 @@ export async function addResidentDb(
   isReserved: boolean = false,
   oldResidentId?: string
 ) {
-  // Archive previous record to prevent duplicates in history (Bug 3 fix)
+  // A returning resident's previous stay is hidden from the active history
+  // only when the new stay is successfully created. If creation fails, restore
+  // the old history row so the owner never loses it on a failed re-add attempt.
+  const archivedResidentIds: string[] = [];
+  const archivedAt = new Date().toISOString();
+
   if (oldResidentId) {
-    const { error: archiveError } = await supabase
+    const { data: archivedResident, error: archiveError } = await supabase
       .from('residents')
-      .update({ deleted_at: new Date().toISOString() })
-      .eq('id', oldResidentId);
+      .update({ deleted_at: archivedAt })
+      .eq('id', oldResidentId)
+      .eq('hostel_id', hostelId)
+      .eq('status', 'left')
+      .is('deleted_at', null)
+      .select('id')
+      .single();
     if (archiveError) throw archiveError;
+    archivedResidentIds.push(archivedResident.id);
   } else if (residentData.phone) {
-    // Fallback: archive by phone if ID not provided
-    const { error: archiveError } = await supabase
+    // Fallback for callers that only have the returning resident's phone.
+    const { data: archivedResidents, error: archiveError } = await supabase
       .from('residents')
-      .update({ deleted_at: new Date().toISOString() })
+      .update({ deleted_at: archivedAt })
       .eq('hostel_id', hostelId)
       .eq('phone', residentData.phone)
-      .eq('status', 'left');
+      .eq('status', 'left')
+      .is('deleted_at', null)
+      .select('id');
     if (archiveError) throw archiveError;
+    archivedResidentIds.push(...(archivedResidents || []).map((resident: { id: string }) => resident.id));
   }
 
   // Use the onboarding-aware RPC so historical residents start in the current
@@ -1102,9 +1124,22 @@ export async function addResidentDb(
     p_area_and_city: residentData.areaAndCity || null,
     p_state: residentData.state || null,
     p_country: residentData.country || 'India',
-    p_is_reserved: isReserved  // Pass reserved status to RPC
+    p_is_reserved: isReserved
   });
-  if (error) throw error;
+
+  if (error) {
+    if (archivedResidentIds.length > 0) {
+      const { error: restoreHistoryError } = await supabase
+        .from('residents')
+        .update({ deleted_at: null })
+        .eq('hostel_id', hostelId)
+        .in('id', archivedResidentIds);
+      if (restoreHistoryError) {
+        console.error('Failed to restore previous resident history after re-add failed:', restoreHistoryError);
+      }
+    }
+    throw error;
+  }
 
   if (!isReserved && residentData.vacatingDate && data) {
     const { error: vacatingDateError } = await supabase

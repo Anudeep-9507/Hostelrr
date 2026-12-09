@@ -6,7 +6,7 @@ import {
 import { toast } from 'sonner';
 import { Capacitor } from '@capacitor/core';
 import { FLAGS } from '../core/env';
-import { compareBedLabels, getResidentPaymentStateForDate, getResidentDueDisplayAmount, getRoomBaseRent, getTodayIST } from '../lib/utils';
+import { compareBedLabels, getResidentPaymentStateForDate, getResidentDueDisplayAmount, getTodayIST } from '../lib/utils';
 import { getBedCapacityLimit } from '../lib/bedCapacity';
 import { logoutCurrentSession } from '../lib/logout';
 import { shouldSignOutAfterUserVerification } from '../lib/authSession';
@@ -20,12 +20,12 @@ interface AppContextType {
   activities: any[];
   joinRequests: JoinRequest[];
   markAsPaid: (residentId: string, method?: 'UPI' | 'Cash', partialAmount?: number, paymentDate?: string, discountCycleId?: string, discountAmount?: number) => Promise<boolean>;
-  vacateResident: (residentId: string) => void;
-  archiveResident: (residentId: string, reason?: string) => void;
+  vacateResident: (residentId: string) => Promise<boolean>;
+  archiveResident: (residentId: string, reason?: string) => Promise<boolean>;
   deletePastResident: (residentId: string) => Promise<'deleted' | 'anonymized'>;
-  addResident: (residentData: any, isReserved?: boolean) => void;
+  addResident: (residentData: any, isReserved?: boolean) => Promise<boolean>;
   addResidentsBulk: (items: Array<{ bedId: string; roomId: string; residentData: any; isReserved: boolean }>, onProgress?: (completed: number) => void) => Promise<Array<{ bedId: string; success: boolean; error?: string }>>;
-  confirmMoveIn: (residentId: string, confirmedDate?: string) => void;
+  confirmMoveIn: (residentId: string, confirmedDate?: string) => Promise<boolean>;
   editResident: (residentId: string, updatedData: any) => Promise<void>;
   removeJoinRequest: (requestId: string) => void;
   approveJoinRequest: (params: {
@@ -662,24 +662,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const vacateResident = (residentId: string) => {
-    // Optimistic
-    const res = residents.find(r => r.id === residentId);
-    if (!res) return;
-    setResidents(prev => prev.filter(r => r.id !== residentId));
-    setFloors(prev => prev.map(f => ({ ...f, rooms: f.rooms.map(room => ({ ...room, beds: room.beds.map(b => b.id === res.bedId ? { ...b, status: 'vacant', residentId: undefined } : b) })) })));
-
-    // DB Sync
-    import('../lib/supabaseAPI').then(async ({ vacateResidentDb }) => {
+  const vacateResident = async (residentId: string): Promise<boolean> => {
+    try {
+      const { vacateResidentDb } = await import('../lib/supabaseAPI');
+      await vacateResidentDb(residentId);
+      toast.success('Resident vacated successfully');
       try {
-        await vacateResidentDb(residentId);
-        toast.success('Resident vacated successfully');
         await syncStateWithDb();
-      } catch (e) {
-        console.error(e);
-        toast.error('Failed to vacate resident');
+      } catch (refreshError) {
+        console.error('Resident was vacated, but refreshing hostel data failed:', refreshError);
+        toast.error('Resident vacated. Refresh the page to update the latest bed status.');
       }
-    });
+      return true;
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error?.message || 'Failed to vacate resident');
+      return false;
+    }
   };
 
   /**
@@ -687,24 +686,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * CRITICAL: Preserves all payment history forever
    * Use for admin features only - do not expose in standard UI
    */
-  const archiveResident = (residentId: string, reason?: string) => {
-    // Optimistic: Remove from active residents
-    const res = residents.find(r => r.id === residentId);
-    if (!res) return;
-    setResidents(prev => prev.filter(r => r.id !== residentId));
-    setFloors(prev => prev.map(f => ({ ...f, rooms: f.rooms.map(room => ({ ...room, beds: room.beds.map(b => b.id === res.bedId ? { ...b, status: 'vacant', residentId: undefined } : b) })) })));
-
-    // DB Sync: Soft delete via archive_resident RPC
-    import('../lib/supabaseAPI').then(async ({ archiveResidentDb }) => {
+  const archiveResident = async (residentId: string, reason?: string): Promise<boolean> => {
+    try {
+      const { archiveResidentDb } = await import('../lib/supabaseAPI');
+      await archiveResidentDb(residentId, reason);
+      toast.success('Resident archived successfully');
       try {
-        await archiveResidentDb(residentId, reason);
-        toast.success('Resident archived successfully');
         await syncStateWithDb();
-      } catch (e) {
-        console.error(e);
-        toast.error('Failed to archive resident');
+      } catch (refreshError) {
+        console.error('Resident was archived, but refreshing hostel data failed:', refreshError);
+        toast.error('Resident archived. Refresh the page to update the latest history.');
       }
-    });
+      return true;
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error?.message || 'Failed to archive resident');
+      return false;
+    }
   };
 
   const deletePastResident = async (residentId: string) => {
@@ -718,77 +716,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return disposition;
   };
 
-  const addResident = (residentData: any, isReserved?: boolean) => {
+  const addResident = async (residentData: any, isReserved?: boolean): Promise<boolean> => {
     const hostelId = hostelProfile?.id;
     if (!hostelId) {
-      console.error('addResident: hostelProfile.id is null — cannot create resident');
-      return;
+      toast.error('Hostel is not ready. Refresh the page and try again.');
+      return false;
     }
-    // DB sync
-    import('../lib/supabaseAPI').then(async ({ addResidentDb }) => {
-      try {
-        const newResidentId = await addResidentDb(hostelId, residentData.roomId, residentData.bedId, residentData, isReserved, residentData.oldResidentId);
 
-        if (newResidentId) {
-          const resolvedRent = Number(residentData.rent) > 0 ? Number(residentData.rent) : getRoomBaseRent(floors, residentData.roomId);
-          const joinDate = residentData.joinDate || getTodayIST();
-          const paymentState = getResidentPaymentStateForDate(isReserved ? [] : [{
-            status: 'pending', due_date: joinDate, paid_amount: 0, total_amount: resolvedRent,
-          }], getTodayIST());
-          setResidents(prev => {
-            const nextResident: Resident = {
-              id: newResidentId,
-              name: residentData.name,
-              phone: residentData.phone,
-              roomId: residentData.roomId,
-              bedId: residentData.bedId,
-              joinDate,
-              paymentStatus: paymentState.paymentStatus,
-              dueAmount: paymentState.dueAmount,
-              dueDate: joinDate,
-              emergencyPhone: residentData.emergencyPhone,
-              aadhar: residentData.aadhar,
-              monthlyRent: resolvedRent,
-              stayTime: residentData.stayTime ?? undefined,
-              securityDeposit: residentData.securityDeposit || 0,
-              isDepositPaid: residentData.isDepositPaid || false,
-              vacatingDate: isReserved ? undefined : residentData.vacatingDate,
-              areaAndCity: residentData.areaAndCity,
-              state: residentData.state,
-              country: residentData.country,
-              status: isReserved ? 'reserved' : 'active',
-              createdAt: new Date().toISOString(),
-              paymentHistory: [],
-              photoUrl: undefined,
-              photoPath: undefined,
-            };
+    try {
+      const { addResidentDb } = await import('../lib/supabaseAPI');
+      const newResidentId = await addResidentDb(
+        hostelId,
+        residentData.roomId,
+        residentData.bedId,
+        residentData,
+        isReserved,
+        residentData.oldResidentId
+      );
 
-            const withoutOld = residentData.oldResidentId
-              ? prev.filter(r => r.id !== residentData.oldResidentId)
-              : prev;
-
-            return [nextResident, ...withoutOld];
-          });
-
-          setFloors(prev => prev.map(floor => ({
-            ...floor,
-            rooms: floor.rooms.map(room => ({
-              ...room,
-              beds: room.beds.map(bed => bed.id === residentData.bedId ? { ...bed, status: isReserved ? 'reserved' : 'occupied', residentId: newResidentId } : bed)
-            }))
-          })));
-        }
-
-        toast.success(isReserved ? 'Bed reserved successfully' : 'Resident added successfully');
-        await syncStateWithDb();
-      } catch (e: any) {
-        console.error(e);
-        import('sonner').then(({ toast }) => {
-          const msg = (e && (e.message || e.error)) || (typeof e === 'string' ? e : JSON.stringify(e));
-          toast.error(msg || 'Failed to add resident');
-        });
+      if (!newResidentId) {
+        throw new Error('Resident could not be created. Please try again.');
       }
-    });
+
+      toast.success(isReserved ? 'Bed reserved successfully' : 'Resident added successfully');
+      try {
+        await syncStateWithDb();
+      } catch (refreshError) {
+        console.error('Resident was added, but refreshing hostel data failed:', refreshError);
+        toast.error('Resident added. Refresh the page to load the latest resident and bed status.');
+      }
+      return true;
+    } catch (error: any) {
+      console.error(error);
+      const message = error?.message || error?.error || 'Failed to add resident';
+      toast.error(message);
+      return false;
+    }
   };
 
   const addResidentsBulk: AppContextType['addResidentsBulk'] = async (items, onProgress) => {
@@ -827,15 +790,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   /**
    * Confirm a reserved resident: atomically transition to active and create first cycle.
    */
-  const confirmMoveIn = async (residentId: string, confirmedDate?: string) => {
-    const { confirmMoveInDb } = await import('../lib/supabaseAPI');
+  const confirmMoveIn = async (residentId: string, confirmedDate?: string): Promise<boolean> => {
     try {
+      const { confirmMoveInDb } = await import('../lib/supabaseAPI');
       await confirmMoveInDb(residentId, confirmedDate);
-      await syncStateWithDb();
-    } catch (e: any) {
-      console.error(e);
-      const msg = (e && (e.message || e.error)) || (typeof e === 'string' ? e : JSON.stringify(e));
-      toast.error(msg || 'Failed to confirm resident move-in');
+      try {
+        await syncStateWithDb();
+      } catch (refreshError) {
+        console.error('Move-in was confirmed, but refreshing hostel data failed:', refreshError);
+        toast.error('Move-in confirmed. Refresh the page to update the latest resident status.');
+      }
+      return true;
+    } catch (error: any) {
+      console.error(error);
+      const message = error?.message || error?.error || 'Failed to confirm resident move-in';
+      toast.error(message);
+      return false;
     }
   };
 
