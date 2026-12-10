@@ -96,6 +96,19 @@ Deno.serve(async (request: Request) => {
       return response({ result: data });
     }
 
+    if (action === 'subscription_manual_payment_record') {
+      const dueId = String(params.dueId || '');
+      const amountPaise = params.amountPaise;
+      if (!dueId || !Number.isSafeInteger(amountPaise) || amountPaise < 1 || amountPaise > 214748364700) {
+        return response({ error: 'A valid due and payment amount are required.' }, 400);
+      }
+      const { data, error } = await authClient.rpc('admin_record_hostel_manual_subscription_payment', {
+        p_due_id: dueId, p_amount_paise: amountPaise, p_note: String(params.note || '').slice(0, 500),
+      });
+      if (error) throw error;
+      return response({ paymentId: data });
+    }
+
     if (action === 'subscription_lifetime_payment_record') {
       const hostelId = String(params.hostelId || '');
       const amountPaise = params.amountPaise;
@@ -138,20 +151,32 @@ Deno.serve(async (request: Request) => {
       const agreement = await checked(db.from('hostel_subscription_agreements').select('*').eq('hostel_id', hostelId).maybeSingle());
       const inventoryResult = await db.from('beds').select('id', { count: 'exact', head: true }).eq('hostel_id', hostelId);
       if (inventoryResult.error) throw inventoryResult.error;
-      const [owner, payments, lifetimePayments, agreementRevisions, audit] = await Promise.all([
+      const [owner, payments, manualDues, lifetimePayments, agreementRevisions, audit] = await Promise.all([
         checked(db.from('users').select('id,name,email,phone').eq('id', hostel.user_id).single()),
         checked(db.from('subscription_cashfree_orders').select('id,amount_inr,discount_amount_inr,billing_period,billing_months,status,last_payment_status,cashfree_order_id,cf_payment_id,paid_at,created_at,pricing_snapshot').eq('hostel_id', hostelId).order('created_at', { ascending: false }).limit(100)),
+        checked(db.from('subscription_manual_dues').select('*').eq('hostel_id', hostelId).order('period_start', { ascending: false }).limit(20)),
         checked(db.from('subscription_lifetime_payments').select('id,hostel_name_snapshot,amount_paise,started_at,ends_at,created_at').eq('hostel_id', hostelId).order('created_at', { ascending: false }).limit(100)),
         agreement ? checked(db.from('hostel_subscription_agreement_revisions').select('*').eq('agreement_id', agreement.id).order('revision_number', { ascending: false })) : Promise.resolve([]),
         checked(db.from('subscription_admin_audit').select('*').eq('entity_type', 'hostel_subscription').order('created_at', { ascending: false }).limit(200)),
       ]);
-      return response({ hostel, owner, subscription, payments, lifetime_payments: lifetimePayments, historical_upi_payments: [],
-        agreement, agreement_revisions: agreementRevisions, inventory_beds: inventoryResult.count || 0,
+      const manualDueIds = manualDues.map((due: any) => due.id);
+      const manualTransactions = manualDueIds.length
+        ? await checked(db.from('subscription_manual_payment_transactions').select('*').in('due_id', manualDueIds).order('created_at', { ascending: false }))
+        : [];
+      const paymentMethods = agreementRevisions.length
+        ? await checked(db.from('hostel_subscription_agreement_payment_methods').select('revision_id,payment_method').in('revision_id', agreementRevisions.map((revision: any) => revision.id)))
+        : [];
+      const paymentMethodByRevision = new Map(paymentMethods.map((item: any) => [item.revision_id, item.payment_method]));
+      return response({ hostel, owner, subscription, payments,
+        manual_dues: manualDues.map((due: any) => ({ ...due, payments: manualTransactions.filter((payment: any) => payment.due_id === due.id) })),
+        lifetime_payments: lifetimePayments, historical_upi_payments: [],
+        agreement, agreement_revisions: agreementRevisions.map((revision: any) => ({ ...revision, payment_method: paymentMethodByRevision.get(revision.id) || 'cashfree' })),
+        inventory_beds: inventoryResult.count || 0,
         audit: audit.filter((entry: any) => entry.entity_id === hostelId || entry.entity_id === subscription?.id) });
     }
 
     if (action === 'users' || action === 'dashboard' || action === 'admins') {
-      const [authUsers, profiles, hostels, rooms, beds, residents, subscriptions, agreements, revisions, cashfreeOrders, lifetimePayments, logs, activityLogs] = await Promise.all([
+      const [authUsers, profiles, hostels, rooms, beds, residents, subscriptions, agreements, revisions, cashfreeOrders, manualDues, manualTransactions, lifetimePayments, logs, activityLogs] = await Promise.all([
         allAuthUsers(), checked(db.from('users').select('id,name,email,phone,created_at')),
         checked(db.from('hostels').select('id,user_id,name,city,state,total_beds,number_of_floors,property_type,created_at').order('created_at', { ascending: false })),
         checked(db.from('rooms').select('id,hostel_id')),
@@ -161,6 +186,8 @@ Deno.serve(async (request: Request) => {
         checked(db.from('hostel_subscription_agreements').select('id,hostel_id,enabled')),
         checked(db.from('hostel_subscription_agreement_revisions').select('id,agreement_id,revision_number,status,effective_from,configured_beds,price_per_bed_paise,billing_period,trial_days,additional_charges,discount_enabled,discount_type,discount_percentage,discount_amount_paise,discount_all_time,discount_starts_at,discount_ends_at').order('revision_number', { ascending: false })),
         checked(db.from('subscription_cashfree_orders').select('id,hostel_id,subscription_id,hostel_name_snapshot,amount_inr,currency,billing_days,billing_months,billing_period,status,last_payment_status,cashfree_order_id,cf_payment_id,paid_at,created_at,order_expiry_time,pricing_snapshot').order('created_at', { ascending: false }).limit(1000)),
+        checked(db.from('subscription_manual_dues').select('id,hostel_id,subscription_id,billing_period,billing_months,amount_due_paise,amount_received_paise,period_start,period_end').order('period_start', { ascending: false }).limit(1000)),
+        checked(db.from('subscription_manual_payment_transactions').select('id,due_id,amount_paise,created_at').order('created_at', { ascending: false }).limit(2000)),
         checked(db.from('subscription_lifetime_payments').select('id,hostel_id,hostel_name_snapshot,amount_paise,started_at,ends_at,created_at').order('created_at', { ascending: false }).limit(1000)),
         checked(db.from('subscription_admin_audit').select('id,admin_id,action,entity_type,entity_id,metadata,created_at').order('created_at', { ascending: false }).limit(12)),
         checked(db.from('activity_logs').select('hostel_id,created_at').order('created_at', { ascending: false }).limit(5000)),
@@ -224,6 +251,11 @@ Deno.serve(async (request: Request) => {
         payment_pending: pendingPaymentHostels.has(s.hostel_id), hostel: hostelMap.get(s.hostel_id) }));
       const legacyPaymentRows: any[] = [];
       const paymentRows = cashfreeOrders.map((p: any) => ({ ...p, hostel: hostelMap.get(p.hostel_id) || { name: p.hostel_name_snapshot } }));
+      const manualDueById = new Map(manualDues.map((due: any) => [due.id, due]));
+      const manualSubscriptionPaymentRows = manualTransactions.flatMap((payment: any) => {
+        const due: any = manualDueById.get(payment.due_id);
+        return due ? [{ ...payment, hostel_id: due.hostel_id, subscription_id: due.subscription_id, billing_period: due.billing_period, billing_months: due.billing_months, amount_inr: Number(payment.amount_paise) / 100, currency: 'INR', status: 'paid', source: 'manual_upi', payment_method: 'manual_upi', paid_at: payment.created_at, period_start: due.period_start, period_end: due.period_end, hostel: hostelMap.get(due.hostel_id) || { name: 'Hostel' } }] : [];
+      });
       const lifetimePaymentRows = lifetimePayments.map((payment: any) => ({
         ...payment,
         amount_inr: Number(payment.amount_paise) / 100,
@@ -240,7 +272,7 @@ Deno.serve(async (request: Request) => {
       const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
       const istMonth = (value: string) => { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date(value)); return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}`; };
       const ownerGrowth = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); return { month: key, owners: owners.filter(o => istMonth(o.created_at) === key).length, hostels: hostelRows.filter(h => istMonth(h.created_at) === key).length }; });
-      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const paidCashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key); const cashfree = paidCashfree.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const estimatedCashfreeFee = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0); const estimatedCashfreeFeeGst = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); const lifetime = lifetimePaymentRows.filter(p => p.paid_at && istMonth(p.paid_at) === key).reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); return { month: key, amount: cashfree + upi + lifetime, cashfree, upi, lifetime, estimated_cashfree_fee: estimatedCashfreeFee, estimated_cashfree_fee_gst: estimatedCashfreeFeeGst }; });
+      const revenue = Array.from({ length: 6 }, (_, i) => { const d = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 5 + i, 1); const key = monthKey(d); const paidCashfree = paymentRows.filter(p => p.status === 'paid' && p.paid_at && istMonth(p.paid_at) === key); const cashfree = paidCashfree.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const estimatedCashfreeFee = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0); const estimatedCashfreeFeeGst = paidCashfree.reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0); const upi = legacyPaymentRows.filter(p => p.status === 'approved' && p.reviewed_at && istMonth(p.reviewed_at) === key).reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0); const lifetime = lifetimePaymentRows.filter(p => p.paid_at && istMonth(p.paid_at) === key).reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); const manual = manualSubscriptionPaymentRows.filter(p => p.paid_at && istMonth(p.paid_at) === key).reduce((sum, p) => sum + Number(p.amount_inr || 0), 0); return { month: key, amount: cashfree + upi + lifetime + manual, cashfree, upi, lifetime, manual, estimated_cashfree_fee: estimatedCashfreeFee, estimated_cashfree_fee_gst: estimatedCashfreeFeeGst }; });
       const daysFromNow = (value: string | null | undefined) => value ? (new Date(value).getTime() - now) / 86400000 : Infinity;
       const activePaid = enrichedSubs.filter(s => withStatus(s) === 'active');
       const recurringMrr = activePaid.reduce((sum, s) => {
@@ -265,15 +297,16 @@ Deno.serve(async (request: Request) => {
           trials_expiring_3_days: enrichedSubs.filter(s => withStatus(s) === 'trialing' && daysFromNow(s.trial_ends_at) >= 0 && daysFromNow(s.trial_ends_at) <= 3).length,
           subscriptions_expiring_3_days: activePaid.filter(s => daysFromNow(s.current_period_end) >= 0 && daysFromNow(s.current_period_end) <= 3).length,
           mrr: Math.round(recurringMrr),
-          verified_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + lifetimePaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
+          verified_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + manualSubscriptionPaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + lifetimePaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) + legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           collected_cashfree_revenue: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
           collected_lifetime_revenue: lifetimePaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
+          collected_manual_subscription_revenue: manualSubscriptionPaymentRows.reduce((sum, p) => sum + Number(p.amount_inr || 0), 0),
           estimated_cashfree_fee: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_paise || 0) / 100, 0),
           estimated_cashfree_fee_gst: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_cashfree_fee_gst_paise || 0) / 100, 0),
           estimated_cashfree_net_settlement: paymentRows.filter(p => p.status === 'paid').reduce((sum, p) => sum + Number(p.pricing_snapshot?.estimated_net_settlement_paise || 0) / 100, 0),
           collected_manual_upi_revenue: legacyPaymentRows.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.claimed_amount_inr || 0), 0),
           pending_revenue: paymentRows.filter(p => p.status === 'pending').reduce((sum, p) => sum + Number(p.amount_inr || 0), 0) },
-        ownerGrowth, revenue, subscriptions: enrichedSubs, payments: paymentRows, lifetime_payments: lifetimePaymentRows, historical_upi_payments: legacyPaymentRows, hostels: hostelRows,
+        ownerGrowth, revenue, subscriptions: enrichedSubs, payments: paymentRows, manual_subscription_payments: manualSubscriptionPaymentRows, lifetime_payments: lifetimePaymentRows, historical_upi_payments: legacyPaymentRows, hostels: hostelRows,
         recentOwners: owners.slice().sort((a,b) => b.created_at.localeCompare(a.created_at)).slice(0, 6), audit: auditRows,
         subscriptionDistribution: ['active','trialing','expired','suspended','cancelled'].map(status => ({ status, count: enrichedSubs.filter(s => withStatus(s) === status).length })),
 

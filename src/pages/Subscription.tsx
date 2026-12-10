@@ -8,7 +8,7 @@ import { CFEnvironment, CFSession, CFUPIIntentCheckoutPayment, CFIntentThemeBuil
 import { useApp } from '../context/AppContext';
 import { formatDate } from '../lib/utils';
 import {
-  getHostelSubscription, quoteHostelSubscriptionPrice,
+  getHostelSubscription, quoteHostelSubscriptionPrice, getHostelManualSubscriptionDue,
   createHostelSubscriptionPayment, verifyHostelSubscriptionPayment,
 } from '../lib/supabaseAPI';
 import { openCashfreeHostedCheckout } from '../lib/cashfreeCheckout';
@@ -30,6 +30,7 @@ export default function Subscription() {
   const [search, setSearch] = useSearchParams();
   const { hostelProfile, syncStateWithDb } = useApp();
   const [overview, setOverview] = React.useState<any>(null);
+  const [manualDue, setManualDue] = React.useState<any>(null);
   const [quote, setQuote] = React.useState<any>(null);
   const [quoteError, setQuoteError] = React.useState('');
   const [loadError, setLoadError] = React.useState('');
@@ -48,6 +49,8 @@ export default function Subscription() {
     try {
       const subscriptionData = await getHostelSubscription(hostelProfile.id);
       setOverview(subscriptionData);
+      const manualDueData = await getHostelManualSubscriptionDue(hostelProfile.id).catch(() => null);
+      setManualDue(manualDueData);
       setLoadError('');
       return subscriptionData;
     }
@@ -67,16 +70,23 @@ export default function Subscription() {
       }
       if (pendingSnapshot) {
         if (current) setQuote(pendingSnapshot);
+        const due = await getHostelManualSubscriptionDue(hostelProfile.id);
+        if (current) setManualDue(due);
         return;
       }
       const agreementQuote = await quoteHostelSubscriptionPrice(hostelProfile.id);
       if (current) setQuote(agreementQuote);
+      const due = await getHostelManualSubscriptionDue(hostelProfile.id);
+      if (current) {
+        setManualDue(due);
+        if (agreementQuote?.payment_method === 'manual_upi') await refresh(false);
+      }
     })().catch((error: any) => {
       if (current) { setQuote(null); setQuoteError(error?.message || 'Could not calculate this price.'); }
     })
       .finally(() => { if (current) setQuoting(false); });
     return () => { current = false; };
-  }, [hostelProfile?.id, pendingSnapshot, latestPayment?.id, latestPayment?.source, overview?.subscription?.billing_period]);
+  }, [hostelProfile?.id, pendingSnapshot, latestPayment?.id, latestPayment?.source, overview?.subscription?.billing_period, refresh]);
 
   React.useEffect(() => { void refresh(); }, [refresh]);
   React.useEffect(() => {
@@ -294,14 +304,16 @@ export default function Subscription() {
             </>}
 
           {latestPayment && <div className={`mt-4 rounded-xl border p-4 text-sm ${latestPayment.status === 'pending' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>
-            <div>{latestPayment.source === 'lifetime' ? 'Latest payment:' : 'Latest order:'} <strong className="uppercase">{latestPayment.source === 'lifetime' ? 'MANUAL LIFETIME' : latestPayment.status}</strong>{latestPayment.created_at && <span> · {formatIst(latestPayment.created_at)}</span>}</div>
+            <div>{latestPayment.source === 'lifetime' || latestPayment.source === 'manual_upi' ? 'Latest payment:' : 'Latest order:'} <strong className="uppercase">{latestPayment.source === 'lifetime' ? 'MANUAL LIFETIME' : latestPayment.source === 'manual_upi' ? 'MANUAL UPI' : latestPayment.status}</strong>{latestPayment.created_at && <span> · {formatIst(latestPayment.created_at)}</span>}</div>
             {latestPayment.source !== 'lifetime' && lastAttempt && <div className="mt-1">Last payment attempt: <strong className="capitalize">{lastAttempt}</strong></div>}
             {latestPayment.status === 'pending' && <p className="mt-2">This order can be resumed. A failed attempt does not activate your subscription; checkout retries reuse the pending order and saved price.</p>}
             {latestPayment.status === 'cancelled' && <p className="mt-2">This order was cancelled. You can start a new checkout when an agreement is approved.</p>}
             {latestPayment.status === 'expired' && <p className="mt-2">This order expired. You can start a new checkout when an agreement is approved.</p>}
           </div>}
 
-          {Capacitor.getPlatform() !== 'ios' && <div className="mt-5 flex flex-col gap-3">
+          {quoteDetails?.payment_method !== 'manual_upi' && manualDue && manualDue.status !== 'paid' && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">A previous Manual UPI balance of <strong>{formatPaise(Number(manualDue.amount_due_paise)-Number(manualDue.amount_received_paise))}</strong> is still pending. New Cashfree renewals are disabled until it is settled. Any already-pending Cashfree order can still be resumed.</div>}
+          {(quoteDetails?.payment_method === 'manual_upi' || manualDue) && <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950"><strong>Manual UPI balance</strong><p className="mt-1">This is a Manual UPI subscription balance. You can pay in instalments; Hostelrr tracks the amount received and the remaining balance.</p>{manualDue ? <div className="mt-3 space-y-1"><div>Total due: <strong>{formatPaise(Number(manualDue.amount_due_paise))}</strong></div><div>Received: <strong>{formatPaise(Number(manualDue.amount_received_paise))}</strong></div><div>Remaining: <strong>{formatPaise(Number(manualDue.amount_due_paise)-Number(manualDue.amount_received_paise))}</strong></div><div className="text-xs uppercase">Status: {String(manualDue.status).replaceAll('_',' ')}</div>{(manualDue.payments||[]).map((payment:any)=><div key={payment.id} className="flex justify-between text-xs text-emerald-900"><span>{formatIst(payment.created_at)}</span><strong>{formatPaise(Number(payment.amount_paise))}</strong></div>)}</div> : <p className="mt-2 text-xs">Your next manual payment amount will appear here when the payment window opens. Please contact Hostelrr to arrange the UPI transfer.</p>}</div>}
+          {(quoteDetails?.payment_method !== 'manual_upi' || latestPayment?.status === 'pending') && ((!manualDue || manualDue.status === 'paid') || latestPayment?.status === 'pending') && Capacitor.getPlatform() !== 'ios' && <div className="mt-5 flex flex-col gap-3">
             {lifetimeActive ? null
               : !preparedPayment && (agreementPriced || latestPayment?.status === 'pending') && <button disabled={!canStartCheckout || submitting || verifying || quoting || (latestPayment?.status !== 'pending' && !agreementPriced)} onClick={() => void startPayment()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Preparing checkout…' : checkoutLabel}</button>}
             {preparedPayment && <><div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">Cashfree order amount reserved by the server: <strong>{formatInr(preparedPayment.amountInr)}</strong>.</div><button disabled={submitting || verifying} onClick={() => void continueToCheckout()} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{submitting ? 'Opening Cashfree…' : `${Capacitor.getPlatform() === 'android' ? 'Pay with UPI' : 'Continue to Cashfree'} · ${formatInr(preparedPayment.amountInr)}`}</button><button disabled={submitting} onClick={() => { setPreparedPayment(null); setPaymentNotice('Checkout order remains pending and can be resumed later.'); }} className="w-full rounded-xl border px-4 py-3 font-semibold text-gray-700 disabled:opacity-50">Review later</button></>}
@@ -309,7 +321,7 @@ export default function Subscription() {
           </div>}
         </section>
       </div>
-      {!!overview.payment_history?.length && <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"><h2 className="font-bold text-gray-900">Payment history</h2><div className="mt-4 divide-y">{overview.payment_history.map((item: any) => <div key={`${item.source}-${item.id}`} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><div className="font-semibold text-gray-800">{item.source === 'lifetime' ? 'One-time lifetime subscription' : `Hostel subscription · ${item.billing_period?.replaceAll('_', ' ') || item.source.toUpperCase()}`}</div><div className="text-xs text-gray-500">{formatIst(item.paid_at || item.created_at)}</div>{item.pricing && <details className="mt-2 text-xs text-gray-600"><summary className="cursor-pointer font-semibold text-indigo-700">View price details</summary><div className="mt-2"><OwnerPricingBreakdown pricing={item.pricing} totalAmountInr={item.amount_inr} compact/></div></details>}</div><div className="text-right"><div className="font-bold text-gray-900">{formatInr(item.amount_inr)}</div><div className="text-xs uppercase text-gray-500">{item.status}</div></div></div>)}</div></section>}
+      {!!overview.payment_history?.length && <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"><h2 className="font-bold text-gray-900">Payment history</h2><div className="mt-4 divide-y">{overview.payment_history.map((item: any) => <div key={`${item.source}-${item.id}`} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><div className="font-semibold text-gray-800">{item.source === 'lifetime' ? 'One-time lifetime subscription' : `Hostel subscription · ${item.billing_period?.replaceAll('_', ' ') || item.source.toUpperCase()}${item.source === 'manual_upi' ? ' · Manual UPI' : ''}`}</div><div className="text-xs text-gray-500">{formatIst(item.paid_at || item.created_at)}</div>{item.pricing && <details className="mt-2 text-xs text-gray-600"><summary className="cursor-pointer font-semibold text-indigo-700">View price details</summary><div className="mt-2"><OwnerPricingBreakdown pricing={item.pricing} totalAmountInr={item.amount_inr} compact/></div></details>}</div><div className="text-right"><div className="font-bold text-gray-900">{formatInr(item.amount_inr)}</div><div className="text-xs uppercase text-gray-500">{item.status}</div></div></div>)}</div></section>}
     </>}
   </div>;
 }
@@ -324,8 +336,8 @@ function OwnerPricingBreakdown({ pricing, totalAmountInr, compact = false }: { p
     {charges.map((charge: any, index: number) => <div key={`${charge.name}-${index}`} className="flex justify-between gap-4"><span>{charge.name || 'Additional agreement charge'}</span><span>{formatPaise(Number(charge.amount_paise))}</span></div>)}
     {pricing.discount_amount_paise != null && Number(pricing.discount_amount_paise) > 0 && <div className="flex justify-between gap-4 text-emerald-800"><span>Discount{pricing.discount_type === 'percentage' && pricing.discount_percentage != null ? ` (${Number(pricing.discount_percentage)}%)` : ''}</span><span>−{formatPaise(Number(pricing.discount_amount_paise))}</span></div>}
     {pricing.total_paise != null && <div className="flex justify-between gap-4 font-semibold"><span>Subscription amount after discount</span><span>{formatPaise(Number(pricing.total_paise))}</span></div>}
-    {processingCost != null && <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1"><span className="inline-flex items-center gap-1">Payment processing fee <InfoTooltip text="Payment processing fee is included in this total" /></span><span>{formatPaise(Number(processingCost))}</span></div>}
-    <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-bold"><span>All-inclusive total payable</span><span>{totalAmountInr != null ? formatInr(totalAmountInr) : formatPaise(Number(checkoutTotal))}</span></div>
+    {pricing.payment_method !== 'manual_upi' && processingCost != null && <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1"><span className="inline-flex items-center gap-1">Payment processing fee <InfoTooltip text="Payment processing fee is included in this total" /></span><span>{formatPaise(Number(processingCost))}</span></div>}
+    <div className="flex justify-between gap-4 border-t border-indigo-200 pt-1 font-bold"><span>{pricing.payment_method === 'manual_upi' ? 'Manual UPI amount' : 'All-inclusive total payable'}</span><span>{totalAmountInr != null ? formatInr(totalAmountInr) : formatPaise(Number(checkoutTotal))}</span></div>
   </div>;
 }
 

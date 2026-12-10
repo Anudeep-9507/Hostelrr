@@ -1232,6 +1232,11 @@ export async function quoteHostelSubscriptionPrice(hostelId: string) {
   if (error) throw error;
   return data as any;
 }
+export async function getHostelManualSubscriptionDue(hostelId: string) {
+  const { data, error } = await supabase.rpc('get_hostel_manual_subscription_due', { p_hostel_id: hostelId });
+  if (error) throw error;
+  return data as any;
+}
 
 export async function createHostelSubscriptionPayment(hostelId: string, requestKey: string) {
   const { data, error } = await supabase.functions.invoke('create-subscription-payment', { body: { hostelId, requestKey } });

@@ -4,7 +4,7 @@ import { ArrowLeft, RefreshCw, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { callAdmin } from '../lib/adminAPI';
 import { getAgreementChargeValidity, istCalendarDateBoundary, istCalendarDateFromInstant, parseInrToPaise as toPaise, parsePercentageBasisPoints, percentageDiscountPaise, subscriptionPaymentCostQuote } from '../lib/subscriptionPricing';
-import { formatDate } from '../lib/utils';
+import { formatDate, getWhatsAppUrl } from '../lib/utils';
 import { getAdminSubscriptionStatus } from '../lib/adminSubscriptionStatus';
 
 const field = 'h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400';
@@ -16,6 +16,7 @@ const auditLabel = (value: string) => value.replaceAll('_', ' ').replace(/\b\w/g
 const auditActionLabel = (action: string) => ({
   trial_adjusted: 'Trial end updated', trial_ended: 'Trial ended', subscription_extended: 'Subscription extended',
   subscription_suspend: 'Subscription suspended', subscription_reactivate: 'Subscription reactivated', subscription_cancel: 'Subscription cancelled',
+  manual_subscription_payment_recorded: 'Manual subscription payment recorded',
   hostel_subscription_agreement_revision_scheduled: 'Agreement revision scheduled',
 }[action] || auditLabel(action));
 const auditValue = (key: string, value: unknown): React.ReactNode => {
@@ -61,13 +62,14 @@ export default function AdminSubscriptionDetail() {
   const [trialDaysToAssign, setTrialDaysToAssign] = React.useState('14');
   const [days, setDays] = React.useState('30');
   const [showLifetimePayment, setShowLifetimePayment] = React.useState(false);
+  const [manualPaymentAmountInr, setManualPaymentAmountInr] = React.useState('');
   const [lifetimePaymentAmountInr, setLifetimePaymentAmountInr] = React.useState('');
   const [activeTab, setActiveTab] = React.useState('agreement');
   const [actionModal, setActionModal] = React.useState<null | 'save_trial' | 'end_trial' | 'extend' | 'suspend' | 'reactivate' | 'cancel'>(null);
   const [agreementForm, setAgreementForm] = React.useState({
     pricePerBedInr: '', billingPeriod: 'monthly', trialDays: '14', charges: [] as AgreementCharge[],
     discountEnabled: false, discountType: 'percentage', discountValue: '', discountAllTime: true,
-    discountStartsAt: '', discountEndsAt: '',
+    discountStartsAt: '', discountEndsAt: '', paymentMethod: 'cashfree',
   });
 
   const refresh = React.useCallback(async () => {
@@ -91,6 +93,7 @@ export default function AdminSubscriptionDetail() {
         discountAllTime: revision?.discount_all_time !== false,
         discountStartsAt: revision?.discount_starts_at ? istCalendarDateFromInstant(revision.discount_starts_at) : '',
         discountEndsAt: revision?.discount_ends_at ? istCalendarDateFromInstant(revision.discount_ends_at, -1) : '',
+        paymentMethod: revision?.payment_method || 'cashfree',
       });
       setTrialEnd(result.subscription?.trial_ends_at ? new Date(result.subscription.trial_ends_at).toISOString().slice(0, 16) : '');
     } catch (error: any) { toast.error(error?.message || 'Subscription details could not be loaded'); }
@@ -125,7 +128,23 @@ export default function AdminSubscriptionDetail() {
     const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000).toISOString();
     void run('subscription_trial_update', { hostelId: hostel.id, trialEndsAt }, `${trialDays}-day trial assigned`);
   };
-  const recordLifetimePayment = async () => {
+
+  const recordManualSubscriptionPayment = async (due: any) => {
+    const amountPaise = toPaise(manualPaymentAmountInr);
+    const remaining = Number(due.amount_due_paise) - Number(due.amount_received_paise);
+    if (!hostel || !amountPaise || amountPaise < 1 || amountPaise > remaining) {
+      toast.error('Enter an amount up to the remaining balance.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await callAdmin('subscription_manual_payment_record', { dueId: due.id, amountPaise });
+      toast.success('Manual UPI instalment recorded.');
+      setManualPaymentAmountInr('');
+      await refresh();
+    } catch (error: any) { toast.error(error?.message || 'Manual payment could not be recorded'); }
+    finally { setBusy(false); }
+  };  const recordLifetimePayment = async () => {
     const amountPaise = toPaise(lifetimePaymentAmountInr);
     if (!hostel || amountPaise == null || amountPaise < 1 || amountPaise > 214748364700) return;
     setBusy(true);
@@ -153,6 +172,10 @@ export default function AdminSubscriptionDetail() {
     && subscription?.current_period_end && new Date(subscription.current_period_end) > new Date();
   const hasPendingCashfreeOrder = (data?.payments || []).some((payment: any) => payment.status === 'pending');
   const audit = data?.audit || [];
+  const manualDues = data?.manual_dues || [];
+  const outstandingManualDue = manualDues.find((due: any) => due.status !== 'paid');
+  const ownerPhone = data?.owner?.phone || hostel?.phone;
+  const manualReminderUrl = outstandingManualDue && ownerPhone ? getWhatsAppUrl(ownerPhone, 'Hello ' + (data.owner.name || 'there') + ', this is a reminder that your Hostelrr subscription payment for ' + (hostel?.name || 'your hostel') + ' is pending. Total due: ' + inrPaise(outstandingManualDue.amount_due_paise) + '. Received: ' + inrPaise(outstandingManualDue.amount_received_paise) + '. Balance pending: ' + inrPaise(Number(outstandingManualDue.amount_due_paise)-Number(outstandingManualDue.amount_received_paise)) + '. Please complete the remaining UPI payment at your convenience.') : null;
   const perBedPaise = toPaise(agreementForm.pricePerBedInr);
   const previewCharges = agreementForm.charges.flatMap(charge => {
     const amount = toPaise(charge.amountInr);
@@ -173,7 +196,7 @@ export default function AdminSubscriptionDetail() {
     ? Math.min(configuredDiscountPaise, Math.max(0, previewSubtotalPaise - 1)) : 0;
   const previewAgreementPayablePaise = previewSubtotalPaise - previewDiscountPaise;
 
-  const currentPaymentCostQuote = previewAgreementPayablePaise > 0
+  const currentPaymentCostQuote = agreementForm.paymentMethod === 'cashfree' && previewAgreementPayablePaise > 0
     ? subscriptionPaymentCostQuote(previewAgreementPayablePaise) : null;
 
   const saveAgreement = async () => {
@@ -204,6 +227,7 @@ export default function AdminSubscriptionDetail() {
       discount_all_time: agreementForm.discountEnabled && agreementForm.discountAllTime,
       discount_starts_at: agreementForm.discountEnabled && !agreementForm.discountAllTime ? istCalendarDateBoundary(agreementForm.discountStartsAt) : null,
       discount_ends_at: agreementForm.discountEnabled && !agreementForm.discountAllTime ? istCalendarDateBoundary(agreementForm.discountEndsAt, 1) : null,
+      payment_method: agreementForm.paymentMethod,
     };
     setBusy(true);
     try {
@@ -238,7 +262,15 @@ export default function AdminSubscriptionDetail() {
       {showLifetimePayment && <div className="mt-3 space-y-3"><p className="text-xs text-slate-500">Manual record only. No Cashfree checkout or payment-cost recovery. Access ends 10 years after the payment is recorded.</p><label className="block text-xs font-semibold text-slate-600">Amount received (INR)<input className={`${field} mt-1`} type="number" min="0.01" step="0.01" inputMode="decimal" value={lifetimePaymentAmountInr} onChange={event => setLifetimePaymentAmountInr(event.target.value)} placeholder="0.00"/></label>{hasPendingCashfreeOrder && <p role="status" className="text-xs text-amber-800">Resolve the pending Cashfree order before recording a lifetime payment.</p>}{hasActiveLifetimeSubscription && <p role="status" className="text-xs text-amber-800">This hostel already has an active lifetime subscription through {dateLabel(subscription.current_period_end)}.</p>}<button className={button} disabled={busy || hasPendingCashfreeOrder || hasActiveLifetimeSubscription || toPaise(lifetimePaymentAmountInr) == null || (toPaise(lifetimePaymentAmountInr) || 0) < 1 || (toPaise(lifetimePaymentAmountInr) || 0) > 214748364700} onClick={() => void recordLifetimePayment()}>{busy ? 'Saving payment record…' : 'Record lifetime payment'}</button></div>}
     </section>
     <LifetimePaymentHistory rows={data.lifetime_payments || []}/>
-    <section className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold">Manual UPI outstanding dues</h2><p className="mt-1 text-xs text-slate-500">Record each instalment actually received. The balance updates automatically.</p></div>{manualReminderUrl && <a href={manualReminderUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white">Remind on WhatsApp</a>}</div>
+      {outstandingManualDue ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+        <div className="grid gap-3 sm:grid-cols-3"><div><div className="text-[10px] font-bold uppercase text-slate-500">Total due</div><strong>{inrPaise(outstandingManualDue.amount_due_paise)}</strong></div><div><div className="text-[10px] font-bold uppercase text-slate-500">Received</div><strong>{inrPaise(outstandingManualDue.amount_received_paise)}</strong></div><div><div className="text-[10px] font-bold uppercase text-slate-500">Balance</div><strong>{inrPaise(Number(outstandingManualDue.amount_due_paise)-Number(outstandingManualDue.amount_received_paise))}</strong></div></div>
+        <div className="mt-3 flex flex-wrap items-end gap-2"><label className="min-w-48 flex-1 text-xs font-semibold text-slate-600">Amount received (INR)<input className={field + ' mt-1'} type="number" min="0.01" step="0.01" max={(Number(outstandingManualDue.amount_due_paise)-Number(outstandingManualDue.amount_received_paise))/100} value={manualPaymentAmountInr} onChange={event=>setManualPaymentAmountInr(event.target.value)} placeholder="e.g. 10000"/></label><button className={button} disabled={busy || !toPaise(manualPaymentAmountInr) || (toPaise(manualPaymentAmountInr)||0) > Number(outstandingManualDue.amount_due_paise)-Number(outstandingManualDue.amount_received_paise)} onClick={()=>void recordManualSubscriptionPayment(outstandingManualDue)}>{busy?'Recording�':'Record instalment'}</button></div>
+        <div className="mt-3 text-xs font-semibold uppercase text-amber-900">{String(outstandingManualDue.status).replaceAll('_',' ')}</div>
+      </div> : <p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">No outstanding manual UPI dues.</p>}
+      {manualDues.some((due:any)=>due.payments?.length) && <div className="mt-4 divide-y">{manualDues.flatMap((due:any)=>due.payments||[]).map((payment:any)=><div key={payment.id} className="flex justify-between gap-3 py-2 text-xs"><span>{dateLabel(payment.created_at)} � Instalment</span><strong>{inrPaise(payment.amount_paise)}</strong></div>)}</div>}
+    </section><section className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
       <div><h2 className="font-bold">Hostel-specific subscription agreement</h2><p className="mt-1 text-xs text-slate-500">Uses the {agreementBeds} configured bed rows. {hasAgreementTerms ? 'Changes apply at the next billing boundary; current paid periods and pending orders keep their original terms.' : hasExistingTrial ? 'Existing trial dates are preserved; an expired trial stays expired and is not restarted or extended.' : hasPaidPeriod ? 'The current paid period is preserved; the agreement takes effect at its next billing boundary.' : 'Saving initializes the configured trial once when eligible; 0 days means no free trial. Later changes apply at the next billing boundary.'}</p></div>
       {agreementBeds < 1 && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Add at least one configured bed before saving an agreement.</p>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -247,6 +279,7 @@ export default function AdminSubscriptionDetail() {
         <label className="text-xs font-semibold text-slate-600">Initial trial days<input className={`${field} mt-1`} type="number" min="0" max="90" step="1" value={agreementForm.trialDays} onChange={e => setAgreementForm({...agreementForm,trialDays:e.target.value})}/></label>
         <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">Configured beds: <strong className="text-slate-900">{agreementBeds}</strong></div>
       </div>
+      <div className="border-t pt-4"><h3 className="text-sm font-bold">Subscription payment method</h3><p className="mt-1 text-xs text-slate-500">This setting is saved with this agreement revision. New revisions can switch methods independently.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" aria-pressed={agreementForm.paymentMethod==='cashfree'} onClick={()=>setAgreementForm({...agreementForm,paymentMethod:'cashfree'})} className={agreementForm.paymentMethod==='cashfree'?'rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white':'rounded-xl border px-4 py-2.5 text-xs font-bold text-slate-600'}>Cashfree payments</button><button type="button" aria-pressed={agreementForm.paymentMethod==='manual_upi'} onClick={()=>setAgreementForm({...agreementForm,paymentMethod:'manual_upi'})} className={agreementForm.paymentMethod==='manual_upi'?'rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white':'rounded-xl border px-4 py-2.5 text-xs font-bold text-slate-600'}>Manual UPI payments</button></div></div>
       <div className="space-y-3 border-t pt-4"><div className="flex items-center justify-between"><div><h3 className="text-sm font-bold">Additional charges</h3><p className="text-[11px] text-slate-500">Set validity separately for each charge.</p></div><button className="rounded-lg border px-3 py-2 text-xs font-bold" onClick={() => setAgreementForm({...agreementForm,charges:[...agreementForm.charges,{name:'',amountInr:'',validAllTime:true,startsAt:'',endsAt:''}]})}>Add charge</button></div>
         {agreementForm.charges.map((charge,index) => <div className="space-y-2 rounded-xl border border-slate-200 p-3" key={index}><div className="grid gap-2 sm:grid-cols-[1fr_180px_auto]"><input className={field} placeholder="Charge name" value={charge.name} onChange={e => setAgreementForm({...agreementForm,charges:agreementForm.charges.map((item,i)=>i===index?{...item,name:e.target.value}:item)})}/><input className={field} type="number" min="0.01" step="0.01" placeholder="Amount INR" value={charge.amountInr} onChange={e => setAgreementForm({...agreementForm,charges:agreementForm.charges.map((item,i)=>i===index?{...item,amountInr:e.target.value}:item)})}/><button className="rounded-lg border border-rose-200 px-3 text-xs font-bold text-rose-700" onClick={() => setAgreementForm({...agreementForm,charges:agreementForm.charges.filter((_,i)=>i!==index)})}>Remove</button></div><label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={charge.validAllTime} onChange={e => setAgreementForm({...agreementForm,charges:agreementForm.charges.map((item,i)=>i===index?{...item,validAllTime:e.target.checked}:item)})}/>Valid all-time</label>{!charge.validAllTime && <div className="grid gap-2 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-600">Starts (IST date)<input className={`${field} mt-1`} type="date" value={charge.startsAt} onChange={e => setAgreementForm({...agreementForm,charges:agreementForm.charges.map((item,i)=>i===index?{...item,startsAt:e.target.value}:item)})}/></label><label className="text-xs font-semibold text-slate-600">Ends (inclusive IST date)<input className={`${field} mt-1`} type="date" value={charge.endsAt} onChange={e => setAgreementForm({...agreementForm,charges:agreementForm.charges.map((item,i)=>i===index?{...item,endsAt:e.target.value}:item)})}/></label></div>}</div>)}
       </div>
@@ -272,17 +305,17 @@ export default function AdminSubscriptionDetail() {
         </div>
         <div className="mt-3 border-t border-indigo-200 pt-3">
           <div className="flex justify-between font-bold text-indigo-950">
-            <span>All-inclusive checkout amount</span>
-            <strong>{currentPaymentCostQuote ? inrPaise(currentPaymentCostQuote.all_inclusive_subscription_amount_paise) : '—'}</strong>
+            <span>{agreementForm.paymentMethod === 'manual_upi' ? 'Manual UPI amount' : 'All-inclusive checkout amount'}</span>
+            <strong>{agreementForm.paymentMethod === 'manual_upi' ? inrPaise(previewAgreementPayablePaise) : currentPaymentCostQuote ? inrPaise(currentPaymentCostQuote.all_inclusive_subscription_amount_paise) : '—'}</strong>
           </div>
-          <p className="mt-1 text-[11px] text-indigo-800">Payment-cost recovery is calculated on the agreement payable after active charges and valid discounts. No separate surcharge is added.</p>
-          {currentPaymentCostQuote ? <div className="mt-2 space-y-1 border-t border-indigo-200 pt-2 text-xs text-indigo-900">
+          <p className="mt-1 text-[11px] text-indigo-800">{agreementForm.paymentMethod === 'manual_upi' ? 'No Cashfree processing fee or gateway cost recovery is added for Manual UPI.' : 'Payment-cost recovery is calculated on the agreement payable after active charges and valid discounts. No separate surcharge is added.'}</p>
+          {agreementForm.paymentMethod === 'cashfree' && currentPaymentCostQuote ? <div className="mt-2 space-y-1 border-t border-indigo-200 pt-2 text-xs text-indigo-900">
             <div className="flex justify-between"><span>Agreement payable ÷ 0.97699</span><strong>{inrPaise(previewAgreementPayablePaise)} ÷ 0.97699 = {inrPaise(currentPaymentCostQuote.all_inclusive_subscription_amount_paise)}</strong></div>
             <div className="flex justify-between"><span>Included payment-cost recovery</span><strong>{inrPaise(currentPaymentCostQuote.included_processing_cost_paise)}</strong></div>
             <div className="flex justify-between"><span>Estimated Cashfree fee</span><strong>{inrPaise(currentPaymentCostQuote.estimated_cashfree_fee_paise)}</strong></div>
             <div className="flex justify-between"><span>Estimated GST on Cashfree fee</span><strong>{inrPaise(currentPaymentCostQuote.estimated_cashfree_fee_gst_paise)}</strong></div>
             <div className="flex justify-between font-semibold"><span>Estimated net receipt</span><strong>{inrPaise(currentPaymentCostQuote.estimated_net_settlement_paise)}</strong></div>
-          </div> : <p className="mt-2 text-xs text-amber-800">Enter valid agreement pricing to see the estimate.</p>}
+          </div> : agreementForm.paymentMethod === 'cashfree' ? <p className="mt-2 text-xs text-amber-800">Enter valid agreement pricing to see the estimate.</p> : null}
         </div>
       </div>
       <button className={button} disabled={busy || agreementBeds < 1} onClick={() => void saveAgreement()}><Save size={14}/>{busy ? 'Saving agreement…' : 'Save agreement revision'}</button>
@@ -306,7 +339,7 @@ export default function AdminSubscriptionDetail() {
     </section>}
 
     {activeTab === 'payments' && <>
-    <section className="grid gap-5 xl:grid-cols-2"><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Cashfree payment history</h2><History rows={data.payments || []} source="cashfree"/></article><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Historical UPI submissions</h2><History rows={data.historical_upi_payments || []} source="upi"/></article></section>
+    <section className="grid gap-5 xl:grid-cols-2"><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Cashfree payment history</h2><History rows={data.payments || []} source="cashfree"/></article><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Manual UPI instalments</h2>{manualDues.length ? manualDues.map((due:any)=><div key={due.id} className="border-b py-3 text-xs"><div className="font-bold">{inrPaise(due.amount_received_paise)} received of {inrPaise(due.amount_due_paise)} � {due.status.replaceAll('_',' ')}</div><div className="mt-1 text-slate-500">{dateLabel(due.period_start)} � {dateLabel(due.period_end)}</div>{(due.payments||[]).map((payment:any)=><div key={payment.id} className="mt-1 text-slate-600">{dateLabel(payment.created_at)} � {inrPaise(payment.amount_paise)}</div>)}</div>) : <p className="text-xs text-slate-500">No manual UPI instalments.</p>}</article><article className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-3 font-bold">Historical UPI submissions</h2><History rows={data.historical_upi_payments || []} source="upi"/></article></section>
     <LifetimePaymentHistory rows={data.lifetime_payments || []}/>
     </>}
 
@@ -325,7 +358,7 @@ export default function AdminSubscriptionDetail() {
   </main>;
 }
 
-function History({ rows, source }: { rows: any[]; source: 'cashfree' | 'upi' }) {
+function History({ rows, source }: { rows: any[]; source: 'cashfree' | 'manual_upi' | 'upi' }) {
   if (!rows.length) return <p className="text-xs text-slate-500">No records.</p>;
   return <div className="divide-y">{rows.map(row => {
     const pricing=row.pricing_snapshot||{};
@@ -333,7 +366,7 @@ function History({ rows, source }: { rows: any[]; source: 'cashfree' | 'upi' }) 
     const hasBreakdown=pricing.base_amount_paise!=null||pricing.total_paise!=null;
     const hasEstimate=pricing.estimated_cashfree_fee_paise!=null;
     return <div key={row.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-xs">
-      <div><b>Hostel subscription</b><div className="mt-1 text-slate-400">{dateLabel(row.paid_at || row.created_at)} · {row.billing_period || (source === 'upi' ? 'historical UPI' : '—')}</div>{row.cashfree_order_id && <div className="mt-1 font-mono text-[10px] text-slate-400">{row.cashfree_order_id}</div>}
+      <div><b>Hostel subscription · {source === 'manual_upi' ? 'Manual UPI' : source === 'upi' ? 'Historical UPI' : 'Cashfree'}</b><div className="mt-1 text-slate-400">{dateLabel(row.paid_at || row.created_at)} · {row.billing_period || (source === 'upi' ? 'historical UPI' : '—')}</div>{row.cashfree_order_id && <div className="mt-1 font-mono text-[10px] text-slate-400">{row.cashfree_order_id}</div>}
         {hasBreakdown && <div className="mt-2 space-y-1 text-slate-600">
           {pricing.base_amount_paise!=null && <div>Base subscription {inrPaise(Number(pricing.base_amount_paise))}</div>}
           {charges.map((charge:any,index:number)=><div key={`${charge.name}-${index}`}>Additional charge · {charge.name}: {inrPaise(Number(charge.amount_paise))}</div>)}
