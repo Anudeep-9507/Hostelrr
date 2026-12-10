@@ -54,7 +54,7 @@ interface AppContextType {
   editRoomBeds: (floorId: string, roomId: string, numBeds: number, layoutId?: string) => Promise<boolean>;
   updateRoomSetup: (floorId: string, roomId: string, numBeds: number, baseRent: number, newNumber?: string, layoutId?: string, quiet?: boolean) => Promise<boolean>;
   moveBeds: (sourceRoomId: string, targetRoomId: string, bedIdsToMove: string[]) => Promise<void>;
-  deleteRoom: (floorId: string, roomId: string) => void;
+  deleteRoom: (floorId: string, roomId: string) => Promise<boolean>;
   copyFloorLayout: (sourceFloorId: string, targetFloorId: string) => Promise<boolean>;
   isOnboardingComplete: boolean;
   completeOnboarding: (data: any) => void;
@@ -979,17 +979,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const deleteRoom = (floorId: string, roomId: string) => {
-    import('../lib/supabaseAPI').then(async ({ deleteRoomDb }) => {
-      try {
-        await deleteRoomDb(roomId);
-        toast.success('Room deleted');
-        await syncStateWithDb();
-      } catch (e) {
-        console.error(e);
-        toast.error('Failed to delete room');
-      }
-    });
+  const deleteRoom = async (_floorId: string, roomId: string): Promise<boolean> => {
+    try {
+      const { deleteRoomDb } = await import('../lib/supabaseAPI');
+      await deleteRoomDb(roomId);
+      await syncStateWithDb();
+      toast.success('Room deleted');
+      return true;
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error?.message || 'Failed to delete room');
+      return false;
+    }
   };
 
   const moveBeds = async (sourceRoomId: string, targetRoomId: string, bedIdsToMove: string[]) => {

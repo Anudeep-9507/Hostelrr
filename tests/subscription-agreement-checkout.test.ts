@@ -45,14 +45,16 @@ test('Cashfree creation calls the planless reservation RPC and trusts its amount
   assert.match(createPayment, /pricing_snapshot: Record<string, unknown>/);
 });
 
-test('admin agreement editor uses actual bed rows and saves immutable revision terms', () => {
+test('admin agreement editor uses configured hostel capacity and saves immutable revision terms', () => {
   assert.match(adminApi, /action === 'subscription_agreement_save'[\s\S]*admin_save_hostel_subscription_agreement/);
   assert.match(adminApi, /inventory_beds: inventoryResult\.count \|\| 0/);
   assert.match(adminApi, /agreement_revisions: agreementRevisions/);
-  assert.match(adminPage, /const agreementBeds = Number\(data\?\.inventory_beds \|\| 0\)/);
+  assert.match(adminPage, /const agreementBeds = Number\(hostel\?\.total_beds \|\| 0\)/);
   assert.match(adminPage, /configured_beds: agreementBeds/);
   assert.match(adminPage, /callAdmin\('subscription_agreement_save', \{ hostelId: hostel\.id, payload \}\)/);
   assert.match(adminPage, /price_per_bed_paise: perBedPaise/);
+  assert.match(adminPage, /getPeriodPricePerBedPaise\(perBedPaise, agreementForm\.billingPeriod\)/);
+  assert.match(adminPage, /monthly_price_per_bed_paise/);
   assert.match(adminPage, /trial_days: trialDays/);
   assert.match(adminPage, /additional_charges: previewCharges/);
   assert.match(adminPage, /agreementRevisions\.map/);

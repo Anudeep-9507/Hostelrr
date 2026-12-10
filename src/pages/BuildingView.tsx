@@ -382,7 +382,7 @@ export default function BuildingView() {
 
   const { execute: executeDeleteRoom, isLoading: isDeletingRoom } = useAsyncAction(async () => {
     if (currentRoomFloorId && currentRoom) {
-      await deleteRoom(currentRoomFloorId, currentRoom.id);
+      if (!await deleteRoom(currentRoomFloorId, currentRoom.id)) return;
       toast.success(`Room ${currentRoom.number} deleted successfully`);
       setIsEditRoomModalOpen(false);
       setSelectedRoom(null);
@@ -392,7 +392,7 @@ export default function BuildingView() {
 
   const { execute: executeDeleteSetupRoom, isLoading: isDeletingSetupRoom } = useAsyncAction(async () => {
     if (addRoomFloorId && setupRoomId) {
-      await deleteRoom(addRoomFloorId, setupRoomId);
+      if (!await deleteRoom(addRoomFloorId, setupRoomId)) return;
       toast.success(`Room ${newRoomNumber} deleted successfully`);
       setShowDeleteRoomConfirmation(false);
       setIsAddRoomModalOpen(false);

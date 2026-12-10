@@ -177,8 +177,6 @@ export default function Onboarding() {
       parseInt(rentPerSharing[num] || '0') >= 0
     ) &&
     (!isCustomSharingActive || (parseInt(customSharing) > 10)) &&
-    calculateTotalRoomsFromSharing() === getTotalRoomsFromFloors() &&
-    calculateTotalBeds() === parseInt(totalBeds || '0') &&
     collectSecurityDeposit !== null && (!collectSecurityDeposit || Number(securityDeposit) > 0);
 
 
@@ -592,14 +590,6 @@ export default function Onboarding() {
                     </div>
                   </>
                 )}
-
-                <div className={`rounded-xl border p-4 text-sm ${calculateTotalRoomsFromSharing() === getTotalRoomsFromFloors() && calculateTotalBeds() === parseInt(totalBeds || '0') ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-                  <div className="font-semibold">Configured inventory</div>
-                  <div className="mt-1">Rooms: {calculateTotalRoomsFromSharing()} of {getTotalRoomsFromFloors()} · Beds: {calculateTotalBeds()} of {parseInt(totalBeds || '0')}</div>
-                  {(calculateTotalRoomsFromSharing() !== getTotalRoomsFromFloors() || calculateTotalBeds() !== parseInt(totalBeds || '0')) && (
-                    <div className="mt-1">Match the room sharing counts to the floor room total, and the resulting bed count to total beds, to continue.</div>
-                  )}
-                </div>
 
                 <div className="pt-2 flex gap-3">
                   <button onClick={prevStep} className="p-3 bg-gray-50 text-gray-600 hover:bg-gray-100 rounded-xl transition-colors shrink-0">

@@ -1586,8 +1586,28 @@ export async function copyFloorLayoutDb(sourceFloorId: string, targetFloorId: st
 }
 
 export async function deleteRoomDb(roomId: string) {
-  const { error } = await supabase.from('rooms').delete().eq('id', roomId);
-  if (error) throw error;
+  const { error: roomError } = await supabase.from('rooms').select('id').eq('id', roomId).single();
+  if (roomError) throw roomError;
+  const [{ data: beds, error: bedsError }, { data: residents, error: residentsError }] = await Promise.all([
+    supabase.from('beds').select('id, status').eq('room_id', roomId),
+    supabase.from('residents').select('id').eq('room_id', roomId),
+  ]);
+  if (bedsError) throw bedsError;
+  if (residentsError) throw residentsError;
+  if ((beds || []).some(bed => bed.status !== 'vacant')) {
+    throw new Error('Cannot delete a room with occupied or reserved beds.');
+  }
+  if ((residents || []).length > 0) {
+    throw new Error('Cannot delete a room with resident history.');
+  }
+  const { data: deletedRooms, error } = await supabase.from('rooms').delete().eq('id', roomId).select('id');
+  if (error) {
+    if (error.code === '23503') throw new Error('This room has resident history and cannot be deleted.');
+    throw error;
+  }
+  if (!deletedRooms?.some(room => room.id === roomId)) {
+    throw new Error('Room was not deleted. Refresh the page and try again.');
+  }
 }
 
 export async function moveResidentToBedDb(residentId: string, roomId: string, bedId: string) {

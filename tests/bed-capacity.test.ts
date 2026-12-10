@@ -2,22 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getBedCapacityLimit } from '../src/lib/bedCapacity';
 
-test('bed capacity applies no grace at or below 50 beds', () => {
-  assert.equal(getBedCapacityLimit(50), 50);
+test('bed capacity applies no grace below 50 beds', () => {
+  assert.equal(getBedCapacityLimit(49), 49);
   assert.equal(getBedCapacityLimit(1), 1);
 });
 
-test('bed capacity applies 10 grace beds above 50 through 100', () => {
+test('bed capacity applies 10 grace beds from 50 through 99', () => {
+  assert.equal(getBedCapacityLimit(50), 60);
   assert.equal(getBedCapacityLimit(51), 61);
-  assert.equal(getBedCapacityLimit(100), 110);
+  assert.equal(getBedCapacityLimit(99), 109);
 });
 
-test('bed capacity applies 50 grace beds above 100 through 200', () => {
-  assert.equal(getBedCapacityLimit(101), 151);
-  assert.equal(getBedCapacityLimit(200), 250);
+test('bed capacity applies 25 grace beds from 100 through 149', () => {
+  assert.equal(getBedCapacityLimit(100), 125);
+  assert.equal(getBedCapacityLimit(101), 126);
+  assert.equal(getBedCapacityLimit(149), 174);
 });
 
-test('bed capacity applies 100 grace beds above 200', () => {
+test('bed capacity applies 50 grace beds from 150 through 199', () => {
+  assert.equal(getBedCapacityLimit(150), 200);
+  assert.equal(getBedCapacityLimit(151), 201);
+  assert.equal(getBedCapacityLimit(199), 249);
+});
+
+test('bed capacity applies 100 grace beds from 200 onward', () => {
+  assert.equal(getBedCapacityLimit(200), 300);
   assert.equal(getBedCapacityLimit(201), 301);
   assert.equal(getBedCapacityLimit(500), 600);
 });
