@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getAgreementChargeValidity, getBillingMonths, getConfirmedSubscriptionPeriod, isSubscriptionRenewalWindowOpen, istCalendarDateBoundary, parseInrToPaise, parsePercentageBasisPoints, percentageDiscountPaise } from '../src/lib/subscriptionPricing';
+import { getAgreementChargeValidity, getBillingMonths, getConfirmedSubscriptionPeriod, isSubscriptionRenewalWindowOpen, istCalendarDateBoundary, parseInrToPaise, parsePercentageBasisPoints, percentageDiscountPaise, getPeriodPricePerBedPaise } from '../src/lib/subscriptionPricing';
 import { normalizeMonthlyRecurringRevenue } from '../supabase/functions/_shared/subscriptionPricing';
 
 test('billing periods map to the supported calendar-month durations', () => {
@@ -8,6 +8,14 @@ test('billing periods map to the supported calendar-month durations', () => {
   assert.equal(getBillingMonths('weekly'), null);
 });
 
+
+test('per-bed monthly rate scales with the selected billing period', () => {
+  assert.deepEqual(['monthly','quarterly','half_yearly','yearly'].map(period =>
+    getPeriodPricePerBedPaise(2500, period)), [2500,7500,15000,30000]);
+  assert.equal(getPeriodPricePerBedPaise(null, 'quarterly'), null);
+  assert.equal(getPeriodPricePerBedPaise(2500, 'weekly'), null);
+  assert.equal(getPeriodPricePerBedPaise(Number.MAX_SAFE_INTEGER, 'quarterly'), null);
+});
 test('agreement INR inputs preserve paise and reject fractions smaller than one paise', () => {
   assert.equal(parseInrToPaise('0.29'), 29);
   assert.equal(parseInrToPaise('125.90'), 12590);

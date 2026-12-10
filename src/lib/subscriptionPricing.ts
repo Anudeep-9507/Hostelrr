@@ -103,6 +103,13 @@ export function getBillingMonths(period: string): number | null {
   return SUBSCRIPTION_BILLING_PERIODS.find(item => item.id === period)?.months ?? null;
 }
 
+export function getPeriodPricePerBedPaise(monthlyPaise: number | null, billingPeriod: string): number | null {
+  const months = getBillingMonths(billingPeriod);
+  if (monthlyPaise == null || !Number.isSafeInteger(monthlyPaise) || monthlyPaise < 1 || months == null) return null;
+  const periodPaise = monthlyPaise * months;
+  return Number.isSafeInteger(periodPaise) ? periodPaise : null;
+}
+
 export function getConfirmedSubscriptionPeriod(input: {
   confirmedAt: Date;
   billingMonths: number;
