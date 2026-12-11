@@ -10,6 +10,7 @@ const adminApi = readFileSync('supabase/functions/admin-api/index.ts', 'utf8');
 const adminConsole = readFileSync('src/pages/AdminConsole.tsx', 'utf8');
 const adminLogin = readFileSync('src/pages/AdminLogin.tsx', 'utf8');
 const sessionRlsMigration = readFileSync('supabase/migrations/20261211064603_enforce_live_session_revocation_in_owner_rls.sql', 'utf8');
+const hostelInsertReturningMigration = readFileSync('supabase/migrations/20261211155634_fix_hostels_insert_returning_rls.sql', 'utf8');
 
 test('temporary owner passwords are strong, random, and never returned by revocation', async () => {
   const first = createTemporaryOwnerPassword();
@@ -92,6 +93,10 @@ test('owner RLS checks the live Auth session so revoked access tokens cannot kee
   assert.ok(sessionRlsMigration.includes('u.banned_until IS NULL OR u.banned_until <= now()'));
 });
 
+test('hostel INSERT RETURNING remains visible without weakening live-session RLS', () => {
+  assert.match(hostelInsertReturningMigration, /CREATE POLICY hostels_select_own[\s\S]*?USING\s*\([\s\S]*?user_id = auth\.uid\(\)[\s\S]*?public\.user_has_active_session\(\)/);
+  assert.doesNotMatch(hostelInsertReturningMigration, /user_owns_hostel\(id\)/);
+});
 test('owner recovery completes at owner login while administrator recovery returns to admin', () => {
   assert.match(adminLogin, /session\?\.user\.app_metadata\?\.platform_role === 'admin' \? '\/admin' : '\/login'/);
   assert.match(adminLogin, /Owner account recovery/);
