@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAgreementChargeValidity, getBillingMonths, getConfirmedSubscriptionPeriod, isSubscriptionRenewalWindowOpen, istCalendarDateBoundary, parseInrToPaise, parsePercentageBasisPoints, percentageDiscountPaise, getPeriodPricePerBedPaise } from '../src/lib/subscriptionPricing';
-import { normalizeMonthlyRecurringRevenue } from '../supabase/functions/_shared/subscriptionPricing';
+import { normalizeMonthlyRecurringRevenue } from '../supabase/functions/admin-api/subscriptionPricing';
 
 test('billing periods map to the supported calendar-month durations', () => {
   assert.deepEqual(['monthly','quarterly','half_yearly','yearly'].map(getBillingMonths), [1,3,6,12]);

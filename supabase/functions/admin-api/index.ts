@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.105.3';
-import { normalizeMonthlyRecurringRevenue } from '../_shared/subscriptionPricing.ts';
+import { normalizeMonthlyRecurringRevenue } from './subscriptionPricing.ts';
+import { revokeOwnerSessionsByPasswordRotation } from './ownerAccountActions.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -10,7 +11,7 @@ const corsHeaders = {
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: corsHeaders });
 
 function getRecoveryAppOrigin(request: Request): string {
-  const configured = (Deno.env.get('HOSTELRR_APP_URL') || 'https://hostelrr-app.vercel.app')
+  const configured = (Deno.env.get('HOSTELRR_APP_URL') || 'https://app.hostelrr.in')
     .split(',')
     .map(value => value.trim().replace(/^["'`]|["'`]$/g, ''))
     .filter(Boolean);
@@ -33,7 +34,7 @@ function getRecoveryAppOrigin(request: Request): string {
       // Use configured production origin when Origin header is invalid.
     }
   }
-  return allowedOrigins.find(value => value.startsWith('https://')) || allowedOrigins[0] || 'https://hostelrr-app.vercel.app';
+  return allowedOrigins.find(value => value.startsWith('https://')) || allowedOrigins[0] || 'https://app.hostelrr.in';
 }
 
 Deno.serve(async (request: Request) => {
@@ -55,6 +56,14 @@ Deno.serve(async (request: Request) => {
   const user = authData.user;
   if (authError || !user || user.app_metadata?.platform_role !== 'admin') {
     return response({ error: 'Administrator access required' }, 403);
+  }
+
+  // A signed JWT can remain cryptographically valid after its refresh session
+  // is revoked. Require the database-backed active-session check before
+  // creating a service-role client or performing any privileged operation.
+  const { data: activeAdminSession, error: sessionCheckError } = await authClient.rpc('is_platform_admin');
+  if (sessionCheckError || activeAdminSession !== true) {
+    return response({ error: 'An active administrator session is required' }, 403);
   }
 
   const db = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -488,29 +497,104 @@ Deno.serve(async (request: Request) => {
       return response({ success: true, affected: affected?.length || 0 });
     }
 
+    if (action === 'update_owner_email') {
+      const ownerId = String(params.id || '');
+      const email = String(params.email || '').trim().toLowerCase();
+      if (!ownerId || ownerId === user.id) return response({ error: 'Invalid owner account' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return response({ error: 'Enter a valid email address.' }, 400);
+      const { data: targetResult, error: targetError } = await db.auth.admin.getUserById(ownerId);
+      if (targetError || !targetResult.user || targetResult.user.app_metadata?.platform_role === 'admin') return response({ error: 'Owner account not found' }, 404);
+      const previousEmail = targetResult.user.email || '';
+      const { error: authUpdateError } = await db.auth.admin.updateUserById(ownerId, { email, email_confirm: true });
+      if (authUpdateError) throw authUpdateError;
+      const { error: profileUpdateError } = await db.from('users').update({ email }).eq('id', ownerId);
+      if (profileUpdateError) throw profileUpdateError;
+      await log('owner_email_updated', 'owner', ownerId, { previous_email: previousEmail, new_email: email, email_confirmed: true });
+      return response({ success: true, email });
+    }
+
     if (action === 'suspend_owner' || action === 'restore_owner' || action === 'revoke_sessions' || action === 'send_recovery') {
       const ownerId = String(params.id || '');
       if (!ownerId || ownerId === user.id) return response({ error: 'Invalid owner account' }, 400);
       const { data: targetResult, error: targetError } = await db.auth.admin.getUserById(ownerId);
       if (targetError || !targetResult.user || targetResult.user.app_metadata?.platform_role === 'admin') return response({ error: 'Owner account not found' }, 404);
-      if (action === 'suspend_owner') {
-        const { error } = await db.auth.admin.updateUserById(ownerId, { ban_duration: '876000h' }); if (error) throw error;
-        await log('owner_suspended', 'owner', ownerId, { previous_status: 'active', new_status: 'suspended' });
-        const { error: revokeError } = await db.auth.admin.signOut(ownerId, 'global');
-        if (revokeError) console.error('Session revocation after owner suspension failed', revokeError.message);
-      } else if (action === 'restore_owner') {
-        const { error } = await db.auth.admin.updateUserById(ownerId, { ban_duration: 'none' }); if (error) throw error;
-        await log('owner_restored', 'owner', ownerId, { previous_status: 'suspended', new_status: 'active' });
-      } else if (action === 'revoke_sessions') {
-        const { error } = await db.auth.admin.signOut(ownerId, 'global'); if (error) throw error;
-        await log('owner_sessions_revoked', 'owner', ownerId);
-      } else {
+
+      const ownerEmail = targetResult.user.email || '';
+      const wasSuspended = Boolean(targetResult.user.banned_until && new Date(targetResult.user.banned_until).getTime() > Date.now());
+      if (action === 'restore_owner' && !wasSuspended) return response({ error: 'This owner account is not suspended.' }, 409);
+      const updateOwnerPassword = (id: string, attributes: { password: string }) => db.auth.admin.updateUserById(id, attributes);
+      const sendOwnerRecoveryEmail = async () => {
+        if (!ownerEmail) return false;
         const appOrigin = getRecoveryAppOrigin(request);
-        const { error } = await authClient.auth.resetPasswordForEmail(targetResult.user.email || '', { redirectTo: `${appOrigin}/admin/login?recovery=1` });
+        const { error } = await authClient.auth.resetPasswordForEmail(ownerEmail, {
+          redirectTo: `${appOrigin}/admin/login?recovery=1`,
+        });
+        if (error) {
+          console.error('Owner recovery email could not be sent', error.message);
+          return false;
+        }
+        return true;
+      };
+      const writeOwnerAudit = async (auditAction: string, metadata: Record<string, unknown> = {}) => {
+        try {
+          await log(auditAction, 'owner', ownerId, metadata);
+          return true;
+        } catch (auditError) {
+          const message = auditError instanceof Error ? auditError.message : 'Unknown audit error';
+          console.error('Owner security action completed but audit logging failed', message);
+          return false;
+        }
+      };
+
+      if (action === 'suspend_owner') {
+        const { error } = await db.auth.admin.updateUserById(ownerId, { ban_duration: '876000h' });
         if (error) throw error;
-        await log('owner_recovery_started', 'owner', ownerId);
+
+        let sessionsRevoked = false;
+        try {
+          await revokeOwnerSessionsByPasswordRotation(ownerId, updateOwnerPassword);
+          sessionsRevoked = true;
+        } catch (revokeError) {
+          const message = revokeError instanceof Error ? revokeError.message : 'Unknown session revocation error';
+          console.error('Owner access is suspended, but session revocation failed', message);
+        }
+        const auditLogged = await writeOwnerAudit('owner_suspended', {
+          previous_status: wasSuspended ? 'suspended' : 'active',
+          new_status: 'suspended',
+          sessions_revoked: sessionsRevoked,
+        });
+        return response({ success: true, sessionsRevoked, auditLogged });
       }
-      return response({ success: true });
+
+      if (action === 'restore_owner') {
+        // Revoke any sessions that may have survived an earlier partial suspension
+        // before lifting the ban. The owner then receives a recovery link.
+        await revokeOwnerSessionsByPasswordRotation(ownerId, updateOwnerPassword);
+        const { error } = await db.auth.admin.updateUserById(ownerId, { ban_duration: 'none' });
+        if (error) throw error;
+        const recoveryEmailSent = await sendOwnerRecoveryEmail();
+        const auditLogged = await writeOwnerAudit('owner_restored', {
+          previous_status: wasSuspended ? 'suspended' : 'active',
+          new_status: 'active',
+          sessions_revoked: true,
+          recovery_email_sent: recoveryEmailSent,
+        });
+        return response({ success: true, sessionsRevoked: true, recoveryEmailSent, auditLogged });
+      }
+
+      if (action === 'revoke_sessions') {
+        await revokeOwnerSessionsByPasswordRotation(ownerId, updateOwnerPassword);
+        const auditLogged = await writeOwnerAudit('owner_sessions_revoked', {
+          password_reset_required: true,
+        });
+        return response({ success: true, sessionsRevoked: true, passwordResetRequired: true, auditLogged });
+      }
+
+      if (!ownerEmail) return response({ error: 'This owner account does not have an email address for password recovery.' }, 400);
+      const recoveryEmailSent = await sendOwnerRecoveryEmail();
+      if (!recoveryEmailSent) throw new Error('Password recovery email could not be sent. Check the Auth email configuration and logs.');
+      const auditLogged = await writeOwnerAudit('owner_recovery_started');
+      return response({ success: true, recoveryEmailSent: true, auditLogged });
     }
 
     if (action === 'extend_subscription') {
